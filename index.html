@@ -51,7 +51,7 @@ const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
 const API_KEY_LS = "vinodiary:apiUrl";
 const NAME_LS = "vinodiary:userName";
-const APP_VERSION = "v1.75";
+const APP_VERSION = "v1.76";
 
 // 한국시간(KST, UTC+9) 기준 "YYYY-MM-DD HH:mm"
 // 기기(올리는 지역)의 로컬 시간 기준. "YYYY-MM-DD HH:mm"
@@ -262,6 +262,179 @@ function t100MatchName(name, idx) {
   });
   return Object.values(best).sort((a, b) => (a.list.date < b.list.date ? 1 : -1));
 }
+// ── v1.76: 찾기 — 같은 술을 다르게 적은 한글 표기도 같은 것으로 ──
+// 수입사·매장마다 한글 표기가 다르다(찰스 하이직 / 샤를 에드시크, 끼안티 / 키안티). 찾을 때는
+// (1) 한글 글자 차이를 접고(된소리→거센소리, ㅐ→ㅔ, 쟈→자 등) (2) 아래 표에서 같은 줄에 든 표기를
+// 서로 같은 것으로 보고 (3) 영문 이름(대개 기록·TOP 100의 영문명)과도 맞춘다. 띄어쓰기·붙임표·악센트는 무시.
+// 새 표기는 줄에 덧붙이거나 줄을 새로 넣으면 된다. 첫 칸은 영문.
+const NAME_VARIANTS = [
+  // 샴페인 하우스
+  ["charles", "찰스", "샤를", "샤를르"],
+  ["heidsieck", "하이직", "에드시크", "하이드시크", "에이드시크", "하이드직", "하이직크", "에드식"],
+  ["piper", "파이퍼", "피페"],
+  ["moet", "모엣", "모에", "모에트"],
+  ["chandon", "샹동"],
+  ["dom perignon", "돔페리뇽", "동페리뇽"],
+  ["perignon", "페리뇽"],
+  ["krug", "크룩", "크뤼그", "크루그"],
+  ["ruinart", "루이나", "루이나르", "뤼나르", "뤼나", "뤼이나르"],
+  ["veuve", "뵈브", "뵈부"],
+  ["clicquot", "클리코", "클리꼬", "끌리꼬", "클리쿼"],
+  ["roederer", "로드레", "뢰더러", "로더러", "로데레", "뢰데레"],
+  ["cristal", "크리스탈", "크리스털"],
+  ["pol roger", "폴로저", "뽈로제", "폴로제"],
+  ["bollinger", "볼랭저", "볼린저", "볼링거", "볼린져"],
+  ["taittinger", "테탱저", "떼땅져", "테땅제", "테탱제", "떼땡저", "테탕제", "테텡저"],
+  ["comtes de champagne", "꽁뜨드샹파뉴", "콩트드샹파뉴"],
+  ["billecart", "빌카르", "빌까르", "빌레카르", "빌르카르"],
+  ["salmon", "살몽"],
+  ["laurent perrier", "로랑페리에"],
+  ["perrier jouet", "페리에주에", "페리에쥬에"],
+  ["jacquesson", "자크송", "자끄송", "쟈크송"],
+  ["deutz", "도이츠", "되츠"],
+  ["gosset", "고세", "고쎄"],
+  ["salon", "살롱"],
+  ["delamotte", "들라모뜨", "들라모트"],
+  ["pommery", "포메리", "뽀메리"],
+  ["mumm", "멈", "뭄"],
+  ["lanson", "랑송"],
+  ["henriot", "앙리오"],
+  ["philipponnat", "필리포나", "필리뽀나"],
+  ["drappier", "드라피에", "드라삐에"],
+  ["ayala", "아얄라"],
+  ["duval leroy", "뒤발르루아"],
+  ["feuillatte", "푀이야트", "푀이야뜨"],
+  ["blanc des millenaires", "블랑데밀레네르", "블랑데밀레네흐"],
+  ["millenaires", "밀레네르", "밀레네흐"],
+  ["rare", "레어"],
+  // 그로워 샴페인
+  ["agrapart", "아그라파르", "아그라빠르"],
+  ["larmandier", "라르망디에"],
+  ["bernier", "베르니에"],
+  ["egly", "에글리"],
+  ["ouriet", "우리에"],
+  ["selosse", "셀로스", "셀로세", "셀로즈"],
+  ["jacques", "자크", "자끄", "쟈크"],
+  ["peters", "페테르스", "페테르", "피터스"],
+  ["bereche", "베레슈", "베레쉬"],
+  ["chartogne", "샤르토뉴", "샤르또뉴"],
+  ["prevost", "프레보", "프레보스트"],
+  ["leclapart", "레클라파", "르클라파", "레끌라빠"],
+  ["vouette", "부에트", "부에뜨"],
+  ["ulysse collin", "율리스콜랭", "윌리스콜랭"],
+  ["marguet", "마르게"],
+  ["vilmart", "빌마르"],
+  ["savart", "사바르"],
+  ["lassaigne", "라세뉴"],
+  // 이탈리아·칠레 등 — 최근 찾아본 것부터
+  ["casanova di neri", "카사노바디네리"],
+  ["castello di ama", "카스텔로디아마"],
+  ["le chiuse", "레끼우제", "레키우제"],
+  ["san felice", "산펠리체"],
+  ["il grigio", "일그리지오"],
+  ["gran selezione", "그란셀레지오네", "그란셀레찌오네", "그란셀리지오네"],
+  ["sena", "세냐"],
+  // 라벨에 흔한 낱말 — 영문 이름만 있는 기록·TOP 100을 한글로 찾을 때
+  ["classico", "클라시코", "클라씨코"],
+  ["riserva", "리제르바", "리세르바", "리저바"],
+  ["reserva", "레세르바"],
+  ["reserve", "리저브", "리제르브", "레제르브"],
+  ["tenuta", "테누타"],
+  ["castello", "카스텔로"],
+  ["chateau", "샤토", "샤또"],
+  ["domaine", "도멘", "도메인"],
+  ["grand cru", "그랑크뤼", "그랑크루"],
+  ["premier cru", "1er cru", "프리미에크뤼", "프르미에크뤼", "프리미에르크뤼"],
+  ["cuvee", "퀴베", "뀌베", "큐베"],
+  ["millesime", "밀레짐"],
+  ["rosso", "로쏘", "로소"],
+  ["bianco", "비앙코"],
+  ["vigna", "비냐"],
+  ["vineyard", "빈야드"],
+  ["vieilles vignes", "비에유비뉴", "비에이유비뉴"],
+  ["blanc de blancs", "블랑드블랑", "블랑데블랑"],
+  ["blanc de noirs", "블랑드누아", "블랑데누아"],
+  ["pas dose", "파도제", "빠도제"],
+  ["non dose", "논도제", "농도제"],
+  ["brut nature", "브뤼나뛰르", "브뤼나투르"],
+];
+const KO_FOLD_L = [0, 15, 2, 3, 16, 5, 6, 7, 17, 9, 9, 11, 12, 14, 14, 15, 16, 17, 18];   // ㄲ→ㅋ ㄸ→ㅌ ㅃ→ㅍ ㅆ→ㅅ ㅉ→ㅊ
+const KO_FOLD_V = [0, 5, 2, 7, 4, 5, 6, 7, 8, 9, 11, 11, 12, 13, 14, 11, 16, 17, 18, 19, 20];  // ㅐ→ㅔ ㅒ→ㅖ ㅙ·ㅞ→ㅚ
+const KO_FOLD_JV = [0, 1, 0, 3, 4, 5, 4, 5, 8, 9, 10, 11, 8, 13, 14, 15, 16, 13, 18, 19, 20]; // ㅈ·ㅊ 뒤 ㅑ→ㅏ ㅕ→ㅓ ㅖ→ㅔ ㅛ→ㅗ ㅠ→ㅜ
+function srchFold(s) {
+  const t = String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").normalize("NFC");
+  let out = "";
+  for (const ch of t) {
+    const c = ch.charCodeAt(0);
+    if (c < 0xAC00 || c > 0xD7A3) { out += ch; continue; }
+    const i = c - 0xAC00;
+    const L = KO_FOLD_L[Math.floor(i / 588)];
+    let V = KO_FOLD_V[Math.floor((i % 588) / 28)];
+    let T = i % 28;
+    if (L === 12 || L === 14) V = KO_FOLD_JV[V];
+    if (T === 2) T = 1; else if (T === 20) T = 19;
+    out += String.fromCharCode(0xAC00 + L * 588 + V * 28 + T);
+  }
+  return out;
+}
+function srchSqz(s) { return String(s || "").replace(/[\s\-‐‑–—·・'’`.,&()]+/g, ""); }
+const srchKey = (s) => srchSqz(srchFold(s));
+let SRCH_NV = null, SRCH_KA = null, SRCH_Q = { raw: null, terms: [] };
+function srchNvIndex() {
+  if (SRCH_NV) return SRCH_NV;
+  SRCH_NV = new Map();
+  for (const g of NAME_VARIANTS) {
+    const alts = Array.from(new Set(g.map(srchKey))).filter(Boolean);
+    for (const a of alts) SRCH_NV.set(a, Array.from(new Set((SRCH_NV.get(a) || []).concat(alts))));
+  }
+  return SRCH_NV;
+}
+function srchKaIndex(koAlias) {
+  if (SRCH_KA) return SRCH_KA;
+  SRCH_KA = new Map();
+  Object.keys(koAlias || {}).forEach((k) => SRCH_KA.set(srchKey(k), (koAlias[k] || []).map(srchKey).filter(Boolean)));
+  return SRCH_KA;
+}
+// 검색어 → 조건 목록. 조건마다 "이 중 하나라도 들어 있으면" 통과, 조건끼리는 모두 맞아야(AND).
+function searchTerms(raw, koAlias) {
+  const r = String(raw || "");
+  if (SRCH_Q.raw === r) return SRCH_Q.terms;
+  const nv = srchNvIndex(), ka = srchKaIndex(koAlias);
+  const known = (k) => nv.has(k) || ka.has(k);
+  const altsOf = (k) => Array.from(new Set([k].concat(nv.get(k) || [], ka.get(k) || [])));
+  const toks = srchFold(r).split(/[\s\-‐‑–—·・,]+/).map(srchSqz).filter(Boolean);
+  const terms = [];
+  for (let i = 0; i < toks.length;) {
+    let took = 0;
+    for (let j = Math.min(toks.length, i + 5); j > i + 1 && !took; j--) {   // 띄어 쓴 여러 낱말이 한 표기(카사노바 디 네리)
+      const k = toks.slice(i, j).join("");
+      if (known(k)) { terms.push(altsOf(k)); took = j - i; }
+    }
+    if (took) { i += took; continue; }
+    const t = toks[i++];
+    if (known(t)) { terms.push(altsOf(t)); continue; }
+    let sp = null;                                                          // 붙여 쓴 두 낱말(찰스하이직)
+    for (let p = 1; p < t.length && !sp; p++) if (known(t.slice(0, p)) && known(t.slice(p))) sp = [t.slice(0, p), t.slice(p)];
+    terms.push(sp ? { or: [t], and: [altsOf(sp[0]), altsOf(sp[1])] } : [t]);
+  }
+  SRCH_Q = { raw: r, terms };
+  return terms;
+}
+// 찾는 대상: 영문명·한글명·타입·품종·지역·닮은 것·메모 — 접고 띄어쓰기 없앤 한 줄
+function searchHayOf(e) {
+  const inf = (e && e.info) || {};
+  return srchKey([e && e.name, e && e.nameKo, e && e.subtype, e && e.resembles,
+    inf.grapes, inf.region, inf.cask, inf.caskRegion, e && e.note].map((x) => safeStr(x)).filter(Boolean).join(" "));
+}
+function searchMatch(e, raw, koAlias) {
+  const terms = searchTerms(raw, koAlias);
+  if (!terms.length) return true;
+  const hay = searchHayOf(e);
+  const has = (alts) => alts.some((a) => a && hay.includes(a));
+  return terms.every((t) => Array.isArray(t) ? has(t) : (has(t.or) || t.and.every(has)));
+}
+// ── 찾기 끝 ──
+
 // ── 나의 TOP: 위스키(증류주) 가려내기 ──
 // 종류 칸(kind)이 "whisky"가 아닌데도 위스키인 기록이 있다: 칸이 빈 기록, 영문 이름을 못 알아봐 "wine"으로 저장된 기록.
 // 그래서 종류 칸만 믿지 않고 이름·정보까지 본다. 순서:
@@ -3142,28 +3315,10 @@ function App() {
     "브뤼": ["brut"], "엑스트라브뤼": ["extra brut"], "블랑드블랑": ["blanc de blancs"],
     "블랑드누아": ["blanc de noirs"], "그로워": ["grower"], "빈티지": ["vintage", "millesime"],
   };
-  // 검색어 토큰 → [토큰, ...영문 별칭]. 정확 일치일 때만 확장(부분 일치 확장은 오탐 위험).
-  function expandToken(t) {
-    const key = t.replace(/\s+/g, "");
-    return KO_ALIAS[key] ? [t].concat(KO_ALIAS[key]) : [t];
-  }
-
-  // 검색 대상 문자열: 영문명·한글명·타입·품종·지역·닮은 것까지 (공백 제거본도 포함)
-  function searchHay(e) {
-    const inf = e.info || {};
-    const parts = [e.name, e.nameKo, e.subtype, e.resembles,
-      inf.grapes, inf.region, inf.cask, inf.caskRegion, e.note];
-    const base = parts.map((x) => safeStr(x)).filter(Boolean).join(" ").toLowerCase();
-    return base + " " + base.replace(/\s+/g, ""); // 띄어쓰기 무시 매칭용
-  }
-  function matchSearch(e, raw) {
-    const q = String(raw || "").trim().toLowerCase();
-    if (!q) return true;
-    const hay = searchHay(e);
-    // 공백으로 나눈 토큰 모두 포함(AND). 각 토큰은 한글→영문 별칭 중 하나만 맞아도 통과(OR).
-    return q.split(/\s+/).every((t) =>
-      expandToken(t).some((v) => hay.includes(v) || hay.includes(v.replace(/\s+/g, ""))));
-  }
+  // v1.76: 찾기는 맨 위 공용 함수(searchMatch)로 — 한글 표기 차이(찰스 하이직/샤를 에드시크)까지 같은 것으로 본다.
+  // KO_ALIAS(한글→영문 품종·지역)는 그대로 쓰고, 생산자 표기는 NAME_VARIANTS에서 맞춘다.
+  function searchHay(e) { return searchHayOf(e); }
+  function matchSearch(e, raw) { return searchMatch(e, raw, KO_ALIAS); }
 
   // detail 응답에서 저장용 상세 필드 구성(프로파일/당신에게/페어링/서빙 팁)
   function pickDetail(d) {
