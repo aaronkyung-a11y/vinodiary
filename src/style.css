@@ -1,0 +1,4 @@
+html,body{margin:0;padding:0;background:#13110E;color:#EAE3D6}
+*{-webkit-tap-highlight-color:transparent;box-sizing:border-box}
+#err{display:none;padding:20px;font-size:13px;color:#EEAAAA;white-space:pre-wrap;line-height:1.5}
+select option{background:#1A1712;color:#EAE3D6}
