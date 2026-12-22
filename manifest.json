@@ -6,8 +6,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#13110E",
-  "theme_color": "#13110E",
+  "background_color": "#14100D",
+  "theme_color": "#14100D",
   "icons": [
     {
       "src": "icon-192.png",
@@ -26,6 +26,42 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "lang": "ko",
+  "shortcuts": [
+    {
+      "name": "술 분석",
+      "url": "./index.html#tab=add",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "내 셀러",
+      "url": "./index.html#tab=cellar",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "추천",
+      "url": "./index.html#tab=recommend",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

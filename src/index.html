@@ -2,10 +2,10 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Vino·Diary</title>
 <link rel="manifest" href="manifest.json" />
-<meta name="theme-color" content="#13110E" />
+<meta name="theme-color" content="#14100D" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -14,13 +14,14 @@
 <link rel="icon" type="image/png" href="icon-192.png" />
 <link rel="preconnect" href="https://script.google.com" crossorigin />
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin />
+<link rel="preload" href="assets/fonts/spectral-500.woff2" as="font" type="font/woff2" crossorigin />
 <style>/*__CSS__*/</style>
 <script defer src="__VENDOR__"></script>
 <script defer src="__APP__"></script>
 </head>
 <body data-build="__BUILD__">
 <!-- 만들어진 파일입니다. 고칠 때는 src/ 를 고치고 npm run build -->
-<div id="root"></div>
+<div id="root"><div class="app"><header class="bar"><h1 class="brand"><span>Vino<i>·</i>Diary</span><small>__VERSION__</small></h1></header></div><nav class="nav"><div></div></nav></div>
 <pre id="err"></pre>
 <script>
   // 앱이 뜨기 전에 난 오류만 화면에 보인다(뜬 뒤에는 앱이 스스로 안내)

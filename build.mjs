@@ -11,7 +11,7 @@ const R = (p) => path.join(import.meta.dirname, p);
 const read = (p) => fs.readFileSync(R(p), "utf8");
 const hash = (b) => createHash("sha256").update(b).digest("hex").slice(0, 10);
 
-const version = /const APP_VERSION = "([^"]+)"/.exec(read("src/app.jsx"))[1];
+const version = /const APP_VERSION = "([^"]+)"/.exec(read("src/version.js"))[1];
 fs.mkdirSync(R("assets"), { recursive: true });
 
 // 직전 배포본(마지막 커밋)이 쓰던 파일은 한 세대 남긴다 — 브라우저에 잠깐 남은 옛 index.html이 찾을 수 있게
