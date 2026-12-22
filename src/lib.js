@@ -751,7 +751,31 @@ export async function detectServer() {
   } catch (e) { /* 네트워크 오류면 판단 보류 */ }
   return VD_SERVER_KEEPS;
 }
+// 2026-12-22 이전 Code.gs는 analyze 지시문이 중간에서 끊겨 답 형식(JSON)이 AI에게 전달되지 않는다.
+// 그런 서버면 앱이 답 형식을 요청 글에 붙여 보낸다. 고친 서버는 bootstrap에 _rev를 싣고, 그때부터는 붙이지 않는다.
+export const SERVER = { rev: 0 };
+const ANALYZE_FORMAT = "\n\n[답 형식] 반드시 아래 JSON 하나만 출력하세요. 인사·설명·되묻기·마크다운 금지. 모르는 칸은 빈 문자열. 사람이 읽는 글은 한국어.\n" +
+  '{"name":"술 이름(원어)","nameKo":"한글 표기(필수)","kind":"wine"|"whisky","subtype":"champagne|white|red|rose|sweet|whisky",' +
+  '"resembles":"좋아하는 맛 방향 중 무엇을 닮았는지 한 줄","predictedScore":0-100 정수,"reason":"맛·향·질감 근거 2-3문장(점수 숫자 언급 금지)",' +
+  '"axes":{"위에서 정한 키":0-5 정수},' +
+  '"info":{"grapes":"와인이면 포도 품종과 비율","region":"와인이면 지역/아펠라시옹","village":"단일 마을/증류소가 아주 확실할 때만 영문명, 블렌드거나 불확실하면 빈 문자열",' +
+  '"cask":"위스키면 캐스크 타입","caskRegion":"위스키면 지역","price":"국내 시중가 추정(원화 범위, 예: 12~15만원)","servingTemp":"권장 서빙 온도","drinkWindow":"시음 적기(추정)"},' +
+  '"profile":"향·맛·질감 3-4문장","forYou":"이 사람의 평가 기록에 비춰 어떨지 2-3문장. 어긋나면 솔직히","pairing":"어울리는 음식 2-3가지 한 줄","serving":"서빙 팁 한 줄",' +
+  '"infoUncertain":true|false(info에 추정이 섞였으면 true),"confidence":"low"|"medium"|"high"}';
+const AI_ACTIONS = { analyze: 1, analyzeCandidates: 1, analyzeMenu: 1, recommend: 1, pairFood: 1, tasteProfile: 1, detail: 1, scoreForRaters: 1, estimatePrice: 1, pairingFor: 1 };
+const BAD_ANSWER = /no json|parse failed|^(Error: )?empty$/i; // AI가 정해진 형식 대신 말로 답했을 때 서버가 주는 오류
 export async function api(payload) {
+  const p = payload && payload.action === "analyze" && SERVER.rev < 20261222
+    ? { ...payload, text: (payload.text || "이 사진 속 술") + ANALYZE_FORMAT } : payload;
+  let r = await apiKeep(p);
+  if (p && AI_ACTIONS[p.action] && r && r.error && BAD_ANSWER.test(String(r.error))) {
+    console.warn("AI 답 형식 오류 — 한 번 더 물어봄", r.error);
+    r = await apiKeep(p);
+    if (r && r.error && BAD_ANSWER.test(String(r.error))) r = { ...r, error: "AI가 답을 제대로 만들지 못했어요. 다시 시도해 주세요." };
+  }
+  return r;
+}
+async function apiKeep(payload) {
   const rid = payload && payload.reqId;
   if (!rid) return apiSend(payload);
   let wentHidden = document.hidden;

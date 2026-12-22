@@ -1,5 +1,5 @@
 import { APP_VERSION, APP_BUILD } from "./version.js";
-import { API_KEY_LS, NAME_LS, kstNow, kstDate, getApiUrl, safeStr, SEARCH_HIST_KEY, readSearchHist, pushSearchHist, REC_HIST_KEY, readRecHist, pushRecHist, ANA_HIST_KEY, anaNorm, readAnaHist, findAnaHist, pushAnaHist, CRITIC_LS, CRITIC_TTL, criticKey, SHOW_QUIZ, T100_LS, t100SearchObj, t100BuildIndex, t100MatchName, srchNvIndex, srchKaIndex, searchHayOf, searchMatch, KO_ALIAS, normNm, cellarKeys, ownedKey, ownedNorm, cellarList, keepSame, cleanEntries, MYTOP_SUB, myTopList, myWishTopList, readEntriesCache, flushEntriesCache, queueEntriesCache, getProfile, storeProfile, getProfiles, saveProfiles, jobResultOnce, pollJob, VD_SERVER_KEEPS, detectServer, api, JOBS_LS, OUTBOX_LS, VD_BOOT_AT, VD_TOUCHED, VD_UNLOADING, newReqId, readLS, writeLS, guessKindFromName, shortName, askNotifyOnce, notifyIfHidden, parseApiResponse, CELLAR_STEP } from "./lib.js";
+import { API_KEY_LS, NAME_LS, kstNow, kstDate, getApiUrl, safeStr, SEARCH_HIST_KEY, readSearchHist, pushSearchHist, REC_HIST_KEY, readRecHist, pushRecHist, ANA_HIST_KEY, anaNorm, readAnaHist, findAnaHist, pushAnaHist, CRITIC_LS, CRITIC_TTL, criticKey, SHOW_QUIZ, T100_LS, t100SearchObj, t100BuildIndex, t100MatchName, srchNvIndex, srchKaIndex, searchHayOf, searchMatch, KO_ALIAS, normNm, cellarKeys, ownedKey, ownedNorm, cellarList, keepSame, cleanEntries, MYTOP_SUB, myTopList, myWishTopList, readEntriesCache, flushEntriesCache, queueEntriesCache, getProfile, storeProfile, getProfiles, saveProfiles, SERVER, jobResultOnce, pollJob, VD_SERVER_KEEPS, detectServer, api, JOBS_LS, OUTBOX_LS, VD_BOOT_AT, VD_TOUCHED, VD_UNLOADING, newReqId, readLS, writeLS, guessKindFromName, shortName, askNotifyOnce, notifyIfHidden, parseApiResponse, CELLAR_STEP } from "./lib.js";
 import { RegionMap } from "./map.jsx";
 import { C, Icon, Spin, Chip, KindDot, kindName, Search, Toggle, People, Note, Details, InfoTable, Waiting, MoreOnScroll, Sheet, ask, AskHost, Guard,
   ScoreInput, ScoreNum, ScoreRing, AxisBars, CriticBadges, T100Photos, T100Badges, BottleThumb, WineVisual } from "./ui.jsx";
@@ -75,6 +75,7 @@ function App() {
   const [result, setResult] = useState(null);
   const [cellarMatch, setCellarMatch] = useState(null); // 분석한 술이 이미 셀러/위시에 있으면
   const [error, setError] = useState(null);
+  const [failedOne, setFailedOne] = useState(null); // 분석에 실패한 술 {name, kind} — 사진부터 다시 하지 않게
   const [recs, setRecs] = useState(null);
   const [recLoading, setRecLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -1392,6 +1393,7 @@ function App() {
       } catch (e) {}
       if (getProfile() !== prof) return; // 받는 사이 프로필을 바꿨으면 버림
       if (r && r.error) throw new Error(r.error);
+      SERVER.rev = Number(r && r._rev) || 0;
       const list0 = cleanEntries(r && r.entries);
       // 저장 대기열 정리: 서버에 이미 있는 항목은 응답만 못 받은 것 → 완료 처리(중복 저장 방지),
       // 아직 없는 항목은 화면에 '전송 대기'로 계속 보이게 병합
@@ -1491,7 +1493,7 @@ function App() {
       if (h && h.result) { restoreAnalysis(h); showToast("지난 분석을 불러왔어요", "done"); return; }
     }
     anaInputRef.current = imageData ? "" : String(text || "");
-    setError(null);
+    setError(null); setFailedOne(null);
     setCandLoading(true);
     setResult(null);
     setResultFromHist(null);
@@ -1730,6 +1732,7 @@ function App() {
       await applyAnalyzeResult(r, ctx, jid);
     } catch (e) {
       setError(String(e && e.message ? e.message : "분석에 실패했어요. 다시 시도해 주세요."));
+      setFailedOne({ name, kind });
       console.error(e);
       jobEnd(jid, { ok: false, msg: "분석 실패 · " + shortName(name) });
     } finally {
@@ -1737,6 +1740,7 @@ function App() {
     }
   }
   function beginAnalyzeUI() {
+    setFailedOne(null);
     setResultFromHist(null);
     setError(null);
     setAnalyzing(true);
@@ -2944,7 +2948,10 @@ function App() {
                 {analyzing || candLoading ? "분석 중…" : isCommonAnalyze ? "다 같이 취향으로 분석"
                   : (analyzeMain === "me" || analyzeMain === "나") ? "내 취향으로 분석" : `${analyzeMain} 취향으로 분석`}</button>
             )}
-            {error && <div className="err" role="alert">{error}</div>}
+            {error && <div className="err" role="alert">{error}
+              {analyzeMode === "single" && failedOne && !analyzing && !candLoading &&
+                <button className="btn s w" style={{ marginTop: 10, whiteSpace: "normal", padding: "10px 14px" }}
+                  onClick={() => analyzeOne(failedOne.name, failedOne.kind)}><Icon n="refresh" s={18} />{failedOne.name} 다시 분석</button>}</div>}
 
             {analyzeMode === "single" && candLoading && <Waiting t="어떤 술인지 찾고 있어요" />}
             {analyzeMode === "single" && analyzing && !candLoading && <Waiting t="취향과 맞춰 보고 있어요" />}
@@ -4023,7 +4030,7 @@ function HistRow({ h, onClick }) {
       <span className="num est">{h.score != null ? h.score : "–"}</span>
       <span className="g"><span className="name" style={{ display: "block" }}>{h.name}</span>
         {h.nameKo && h.nameKo !== h.name && <span className="ko" style={{ display: "block" }}>{h.nameKo}</span>}
-        <span className="meta" style={{ marginTop: 2 }}><KindDot kind={h.kind} />{safeStr(inf.region || inf.caskRegion).split(",")[0] && <span>{safeStr(inf.region || inf.caskRegion).split(",")[0]}</span>}
+        <span className="meta" style={{ marginTop: 2 }}><span><KindDot kind={h.kind} />{" "}{safeStr(inf.region || inf.caskRegion).split(",")[0].replace(/\s*\(.*$/, "") || kindName(h.kind)}</span>
           {who && <span>{who} 기준</span>}{h.at ? <span>{new Date(h.at).toLocaleDateString("ko-KR")}</span> : null}</span></span>
       <Icon n="right" s={18} />
     </button>
