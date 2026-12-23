@@ -51,7 +51,7 @@ fs.writeFileSync(R("index.html"), html);
 // 5) 서비스워커 — 이번 배포본의 파일 목록을 통째로 담아 둔다
 const fonts = fs.existsSync(R("assets/fonts")) ? fs.readdirSync(R("assets/fonts")).filter((f) => f.endsWith(".woff2")).map((f) => "./assets/fonts/" + f) : [];
 const core = ["./index.html", "./assets/" + vendorName, "./assets/" + appName, ...fonts];
-const extra = ["./manifest.json", "./icon-192.png", "./icon-512.png", "./assets/leaflet.js", "./assets/leaflet.css"];
+const extra = ["./manifest.json", "./assets/icon-w192.png", "./assets/icon-w512.png", "./assets/leaflet.js", "./assets/leaflet.css"];
 fs.writeFileSync(R("sw.js"), read("src/sw.js").replace("__BUILD__", buildId)
   .replace("__CORE__", JSON.stringify(core)).replace("__EXTRA__", JSON.stringify(extra)));
 

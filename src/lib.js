@@ -862,7 +862,7 @@ export function notifyIfHidden(body, tab) {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     if (!navigator.serviceWorker) return;
     navigator.serviceWorker.ready.then((reg) => reg.showNotification("Vino·Diary", {
-      body, tag: "vd-" + (tab || "job"), icon: "icon-192.png", badge: "icon-192.png", data: { tab },
+      body, tag: "vd-" + (tab || "job"), icon: "assets/icon-w192.png", badge: "assets/icon-badge.png", data: { tab },
     })).catch(() => {});
   } catch (e) {}
 }
