@@ -262,3 +262,25 @@ button.tag.hit{background:#3A3019;color:#EBD08F}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}.spin,.dot.run{animation-duration:1.6s!important}}
 @media (min-width:640px){.shade{align-items:center}.sheet{border-radius:22px;max-height:86vh}.sheet.full{height:86vh}}
+
+/* ── 나의 TOP 월별 ── */
+.mo{padding:20px 0 12px;border-top:1px solid var(--line)}
+.mo:first-child{border-top:0;padding-top:12px}
+.yr{font:500 15px/1 var(--serif);color:var(--sub);margin-bottom:14px}
+.mh{display:flex;align-items:baseline;gap:3px;margin-bottom:10px;font-size:15px;font-weight:400;color:var(--sub)}
+.mh b{font:500 34px/1 var(--serif);color:var(--text)}
+.mh em{font-style:normal;margin-left:auto;font-size:13px;color:var(--faint)}
+.win{display:flex;gap:14px;align-items:center;padding:6px 0 10px}
+.win>.g,.mhero>.g{flex:1;min-width:0}
+.win .scr{margin-top:10px}
+.nb{display:block;width:100%;text-align:left}
+.nb .name,.nb .ko{display:block}
+.nb .name{font-size:20px}
+.nb .name.l{font-size:24px;margin-top:6px}
+.ln{display:flex;width:100%;gap:12px;align-items:baseline;padding:9px 0;text-align:left}
+.ln i{font-style:normal;color:var(--sub);min-width:14px;font-size:13px}
+.ln .name{flex:1;min-width:0;font-size:16px;margin:0}
+.ln b{font:600 19px/1 var(--serif);color:var(--gold)}
+.mmore{margin-left:-14px}
+.mhero{display:flex;gap:18px;align-items:center;padding:12px 0 22px}
+.mhero .big{font:600 58px/1 var(--serif);color:var(--gold);margin-top:14px}

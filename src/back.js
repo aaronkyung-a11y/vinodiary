@@ -3,6 +3,8 @@
 const { useEffect, useRef } = React;
 const stack = [];
 let depth = 0, skip = 0, timer = 0;
+// 화면 위치는 앱이 직접 되돌린다(탭·월별 TOP). 그냥 두면 뒤로 갈 때 브라우저가 엉뚱한 자리로 옮긴다
+try { history.scrollRestoration = "manual"; } catch (e) {}
 
 function sync() {
   timer = 0;

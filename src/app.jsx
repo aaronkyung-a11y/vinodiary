@@ -5,6 +5,7 @@ import { C, Icon, Spin, Chip, KindDot, kindName, Search, Toggle, People, Note, D
   ScoreInput, ScoreNum, ScoreRing, AxisBars, CriticBadges, T100Photos, T100Badges, BottleThumb, WineVisual } from "./ui.jsx";
 import { CellarCard, CellarList, Stock, criticsOf, photoOf } from "./cellar.jsx";
 import { useBackClose } from "./back.js";
+import { MyMonths } from "./top.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
 
@@ -2377,6 +2378,11 @@ function App() {
 
   // 평가자별 점수 설정. rater="me"면 내 점수, 그 외 이름이면 친구 점수.
   async function setRating(id, rater, score) {
+    // 셀러에 넣어 둔 병에 처음 내 점수를 주는 것 = 마신 날. 날짜도 그날로 저장한다(월별 TOP이 산 달이 아니라 마신 달에 놓이게)
+    if (rater === "me" || rater === "나") {
+      const cur = (entriesRef.current || []).find((e) => e.id === id);
+      if (cur && cur.myScore == null && !cur._synthFrom) return tasteItem(id, score);
+    }
     setEntries((prev) => prev.map((e) => {
       if (e.id !== id) return e;
       if (rater === "me" || rater === "나") return { ...e, myScore: score, status: "tasted" };
@@ -2391,7 +2397,7 @@ function App() {
 
   // 위시리스트 항목을 마셔봄 → 평가 + tasted 전환
   async function tasteItem(id, score) {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, myScore: score, status: "tasted" } : e)));
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, myScore: score, status: "tasted", _at: kstNow() } : e)));
     if (outboxPatchEntry(id, { myScore: score, status: "tasted", date: kstNow() })) { showToast("점수 저장됨", "done"); return; }
     await savingApi({ action: "taste", id, myScore: score, date: kstNow() }, "점수 저장됨");
   }
@@ -2403,6 +2409,8 @@ function App() {
   const [t100Q, setT100Q] = useState("");
   const t100Late = React.useDeferredValue(t100Q);
   const [t100Shown, setT100Shown] = useState(20);
+  const [topView, setTopView] = useState("all"); // 나의 TOP: "all"(전체) | "month"(월별)
+  const [topMonth, setTopMonth] = useState(null); // 월별에서 들어가 있는 달("2026-09")
   const [t100Focus, setT100Focus] = useState(null);  // {list, rank} 배지에서 들어왔을 때 강조
   useEffect(() => {
     // 레포에 함께 배포되는 목록 파일. 실패하면 기기에 저장해 둔 지난 목록 사용
@@ -3326,7 +3334,26 @@ function App() {
           const lists = (top100 && top100.lists) || [];
           const own = t100List === "mine" || t100List === "wish", wishOn = t100List === "wish";
           const list = own ? null : (lists.find((l) => l.id === t100List) || lists[0] || null);
-          const pick = (id) => { setT100List(id); setT100Shown(20); setT100Q(""); setT100Focus(null); };
+          const pick = (id) => { setT100List(id); setT100Shown(20); setT100Q(""); setT100Focus(null); setTopMonth(null); };
+          const byMonth = t100List === "mine" && topView === "month";
+          // 내 순위 한 줄 — 전체 보기와 월별이 같이 쓴다
+          const ownRow = ({ e, rank }) => (
+            <article key={e.id} className="li">
+              <div className="li-h">
+                <div className="rk">{rank}</div>
+                <div className="li-m" onClick={() => gotoCellarItem(e)}>
+                  <div className="name" style={{ marginTop: 0 }} role="button" tabIndex={0} onKeyDown={(ev) => { if (ev.key === "Enter") gotoCellarItem(e); }}>{e.name}</div>
+                  {e.nameKo && e.nameKo !== e.name && <div className="ko">{e.nameKo}</div>}
+                  <div className="meta" style={{ marginTop: 3 }}>{MYTOP_SUB[e.subtype] && <span>{MYTOP_SUB[e.subtype]}</span>}<span>{String(e._at || e.date || "").slice(0, 10)}</span>
+                    {(Number(e.stock) || 0) > 0 && <span className="st">보유 {Number(e.stock)}병</span>}</div>
+                  <CriticBadges c={cellarCritics(e)} quiet />
+                  <T100Badges matches={t100For(e.name)} onOpen={openT100} />
+                  <ScoreNum mine={wishOn ? null : e.myScore} pred={e.predictedScore} />
+                </div>
+                <BottleThumb c={cellarPhoto(e)} h={124} w={86} />
+              </div>
+            </article>
+          );
           const q = t100Late.trim();
           const wishTop = wishOn ? myWishTopList(entries) : null;
           const all = own ? (wishOn ? wishTop.items : myTopList(entries)) : ((list && list.items) || []);
@@ -3342,35 +3369,26 @@ function App() {
               <h2 className="h2" style={{ fontSize: 21 }}>{own ? (wishOn ? "나의 위시 TOP" : "나의 TOP") : list ? <span className="name" style={{ fontSize: 23 }}>{list.title}</span> : "TOP 100"}</h2>
               <div className="tiny" style={{ margin: "4px 0 14px" }}>
                 {wishOn ? <>위시리스트에 담은 와인을 예측 점수가 높은 순으로 보여줘요.{wishTop.unscored > 0 ? ` 예측 점수가 아직 없는 ${wishTop.unscored}종은 빠져 있어요.` : ""}</>
-                  : own ? "내가 점수를 준 와인을 높은 순으로 보여줘요. 같은 점수는 같은 순위예요."
+                  : own ? (byMonth ? "점수를 준 달로 묶어서 보여줘요. 같은 점수는 같은 순위예요." : "내가 점수를 준 와인을 높은 순으로 보여줘요. 같은 점수는 같은 순위예요.")
                   : list ? <>{list.date} 발표. {list.note} <a href={list.url} target="_blank" rel="noopener noreferrer">원문 보기</a>
                     {(top100.upcoming || []).map((u, i) => <div key={i} style={{ marginTop: 4, color: "var(--faint)" }}>{u.title}: {u.note}</div>)}</>
                   : "목록을 불러오는 중이거나 아직 없어요."}
               </div>
-              {all.length > 12 && <Search value={t100Q} onChange={(v) => { setT100Q(v); setT100Shown(20); }} label="목록에서 찾기" placeholder="이름, 품종, 지역으로 찾기" />}
+              {t100List === "mine" && all.length > 0 && (
+                <div className="seg" style={{ marginBottom: 12 }}>
+                  {[["all", "전체"], ["month", "월별"]].map(([v, l]) => <button key={v} type="button" aria-pressed={topView === v}
+                    onClick={() => { setTopView(v); setTopMonth(null); setT100Q(""); }}>{l}</button>)}
+                </div>
+              )}
+              {byMonth && <MyMonths entries={entries} sel={topMonth} onSel={setTopMonth} row={ownRow} photo={cellarPhoto} onOpen={gotoCellarItem} />}
+              {!byMonth && all.length > 12 && <Search value={t100Q} onChange={(v) => { setT100Q(v); setT100Shown(20); }} label="목록에서 찾기" placeholder="이름, 품종, 지역으로 찾기" />}
               {own && all.length === 0 && (
                 <div className="empty">{wishOn ? <><b>아직 순위가 없어요</b>분석한 술을 위시리스트에 담으면 예측 점수로 순위가 생겨요.</>
                   : <><b>아직 점수를 준 와인이 없어요</b>셀러에서 점수를 주면 여기에 순위가 생겨요.</>}</div>
               )}
               {!own && <T100Photos items={shown} fetchCritics={fetchCritics} />}
-              <div style={{ marginTop: 10 }}>
-                {own ? shown.map(({ e, rank }) => (
-                  <article key={e.id} className="li">
-                    <div className="li-h">
-                      <div className="rk">{rank}</div>
-                      <div className="li-m" onClick={() => gotoCellarItem(e)}>
-                        <div className="name" style={{ marginTop: 0 }} role="button" tabIndex={0} onKeyDown={(ev) => { if (ev.key === "Enter") gotoCellarItem(e); }}>{e.name}</div>
-                        {e.nameKo && e.nameKo !== e.name && <div className="ko">{e.nameKo}</div>}
-                        <div className="meta" style={{ marginTop: 3 }}>{MYTOP_SUB[e.subtype] && <span>{MYTOP_SUB[e.subtype]}</span>}<span>{String(e.date || "").slice(0, 10)}</span>
-                          {(Number(e.stock) || 0) > 0 && <span className="st">보유 {Number(e.stock)}병</span>}</div>
-                        <CriticBadges c={cellarCritics(e)} quiet />
-                        <T100Badges matches={t100For(e.name)} onOpen={openT100} />
-                        <ScoreNum mine={wishOn ? null : e.myScore} pred={e.predictedScore} />
-                      </div>
-                      <BottleThumb c={cellarPhoto(e)} h={124} w={86} />
-                    </div>
-                  </article>
-                )) : shown.map((it) => {
+              {!byMonth && <div style={{ marginTop: 10 }}>
+                {own ? shown.map(ownRow) : shown.map((it) => {
                   const focus = t100Focus && t100Focus.list === list.id && t100Focus.rank === it.rank;
                   const owned = findInCellar(it.name), c = criticsFor(it.name);
                   return (
@@ -3394,8 +3412,8 @@ function App() {
                     </article>
                   );
                 })}
-              </div>
-              {items.length > shown.length && (own ? <MoreOnScroll key={t100Shown} onMore={() => setT100Shown((n) => n + 20)} />
+              </div>}
+              {!byMonth && items.length > shown.length && (own ? <MoreOnScroll key={t100Shown} onMore={() => setT100Shown((n) => n + 20)} />
                 : <button className="btn w" style={{ marginTop: 6 }} onClick={() => setT100Shown((n) => n + 20)}>더 보기 ({shown.length}/{items.length})</button>)}
               {q && items.length === 0 && all.length > 0 && <div className="empty"><b>"{q}" 와인이 없어요</b>다른 말로 찾아 보세요.</div>}
             </section>

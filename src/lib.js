@@ -603,10 +603,32 @@ export const MYTOP_SUB = { champagne: "샴페인", white: "화이트", red: "레
 export function myTopList(entries) {
   const arr = (entries || []).filter((e) => e && !isWhiskyEntry(e) && e.status !== "wishlist" && e.myScore != null && e.myScore !== "")
     .sort((a, b) => Number(b.myScore) - Number(a.myScore) || Number(b.id) - Number(a.id));
+  return rankByScore(arr);
+}
+// 이미 점수순인 목록에 순위를 붙인다(같은 점수는 같은 순위)
+function rankByScore(arr) {
   let rank = 0, prev = null;
   return arr.map((e, i) => {
     if (Number(e.myScore) !== prev) { rank = i + 1; prev = Number(e.myScore); }
     return { e, rank };
+  });
+}
+// ── 나의 TOP 월별: 점수를 준 달로 묶어 최근 달부터 ──
+// 달은 기록의 날짜로 정한다(처음 내 점수를 줄 때 그날로 바뀐다. _at은 서버에서 다시 받기 전까지 쓰는 값).
+// bulk: 앱을 시작한 달. 첫 이틀에 예전 술을 몰아 적은 것이 절반을 넘으면 '6월까지'로 보여 준다.
+export function myTopByMonth(entries) {
+  const by = {};
+  myTopList(entries).forEach(({ e }) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(e._at || e.date || ""));
+    if (!m) return;
+    const k = m[1] + "-" + m[2];
+    (by[k] = by[k] || []).push({ e, day: Number(m[3]) });
+  });
+  const keys = Object.keys(by).sort().reverse();
+  return keys.map((k, i) => {
+    const l = by[k], first = Math.min(...l.map((x) => x.day)), early = l.filter((x) => x.day <= first + 1).length;
+    return { key: k, year: Number(k.slice(0, 4)), month: Number(k.slice(5)), items: rankByScore(l.map((x) => x.e)),
+      bulk: i === keys.length - 1 && early >= 10 && early * 2 > l.length };
   });
 }
 // ── 나의 위시 TOP: 위시리스트에 담은 와인을 예측 점수로 줄 세운 것 ──
