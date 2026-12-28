@@ -968,6 +968,7 @@ function App() {
         showToast("사진 올리는 중…", "loading");
         const up = await api({ action: "uploadPhoto", imageData: postImageData });
         if (up && up.ok && up.url) imageUrl = up.url;
+        else throw new Error("photo");
       }
       const isMe = postAuthor === "me" || postAuthor === "나";
       const typedName = postWineName.trim();
@@ -976,12 +977,16 @@ function App() {
       const existing = (!postWine && typedName) ? findInCellar(typedName) : null;
       const linkId = existing && existing.status !== "wishlist" ? existing.id : null;
       const guessKind = guessKindFromName(typedName);
+      // 비춰 보기에서 온 술: 점수를 줬을 때만 셀러에 기록한다(매장에서 본 병이 마신 술이 되지 않게)
+      const look = !!(postWine && postWine._look), given = postWineScore != null;
+      const own = look && postWine._own != null ? (entriesRef.current || []).find((e) => e.id === postWine._own) || null : null;
+      const lookId = own && (own.status !== "wishlist" || given) ? own.id : !own && given ? entryId : null;
       // 술 정보(그래프용) — entryId로 셀러 기록과 연결
       const wine = postWine ? {
         name: postWine.name, nameKo: postWine.nameKo || "", kind: postWine.kind, axes: postWine.axes || null,
         predictedScore: postWine.predictedScore ?? null,
         myScore: postWineScore ?? null,
-        author: postAuthor, entryId,
+        author: postAuthor, entryId: look ? lookId : entryId,
       } : typedName ? {
         name: typedName, nameKo: "", kind: guessKind, axes: null, predictedScore: null, myScore: null,
         author: postAuthor, entryId: linkId != null ? linkId : entryId,
@@ -997,7 +1002,12 @@ function App() {
       await savingApi({ action: "addPost", post }, "올렸어요");
 
       // 술 분석을 붙였으면 그 결과로 셀러에도 기록 — 저장 대기열 경유(전송 실패해도 기기에 남아 다시 보냄)
-      if (postWine) {
+      if (own) {
+        if (given && postWineScore !== ownScore(own, postAuthor)) await setRating(own.id, postAuthor, postWineScore);
+        showToast("올렸어요", "done");
+      } else if (look && !given) {
+        showToast("올렸어요 · 셀러에는 기록하지 않았어요", "done");
+      } else if (postWine) {
         const entry = {
           id: entryId,
           date: kstNow(),
@@ -1018,7 +1028,8 @@ function App() {
           detail: pickDetail(postWine),
           companions: "", note: postText.trim(),
         };
-        queueSave(entry, { doneMsg: "올렸어요 · 셀러에도 기록" });
+        if (look) queueSave(entry, { needDetail: { name: entry.name, kind: entry.kind }, mode: "post", doneMsg: "올렸어요 · 셀러에도 기록 — 그래프·정보는 잠시 후 채워져요" });
+        else queueSave(entry, { doneMsg: "올렸어요 · 셀러에도 기록" });
       } else if (typedName && linkId != null) {
         showToast("올렸어요 · 셀러에 있는 술과 연결했어요", "done");
       } else if (typedName) {
@@ -1037,7 +1048,7 @@ function App() {
       clearPostWine();
       loadPosts(); refresh();
     } catch (e) {
-      showToast("올리기 실패", "error");
+      showToast(e && e.message === "photo" ? "사진을 못 올렸어요. 다시 눌러 주세요" : "올리기 실패", "error");
     } finally {
       setPosting(false);
     }
@@ -1981,6 +1992,18 @@ function App() {
       axes: null, subtype: "", info: it.price ? { price: it.price, priceEst: true } : null, detail: null,
     }, { needDetail: { name: it.name, kind: it.kind || "wine" }, mode: "menu", doneMsg: "위시리스트에 담음" });
   }
+  // 비춰 보기에서 피드에 올리기: 찍은 사진과 술 이름을 채운 채 글쓰기를 연다
+  const ownScore = (e, who) => (!e ? null : who === "me" || who === "나" ? e.myScore ?? null : (e.scores || {})[who] ?? null);
+  function postFromLook(it) {
+    setLookOpen(false); setTab("feed"); setComposing(true); setPostAuthor("me");
+    setPostImageData(it.photo ? it.photo.split(",")[1] : null); setPostImagePreview(it.photo || null);
+    const w = it.own || it;
+    setPostWineName(w.name); setPostWineScore(ownScore(it.own, "me"));
+    setPostWine({ name: w.name, nameKo: w.nameKo || "", kind: w.kind || "wine", axes: (it.own && it.own.axes) || null, predictedScore: it.pred ?? null,
+      reason: it.why || "", info: it.price ? { price: it.price, priceEst: true } : null, _look: true, _own: it.own ? it.own.id : null });
+    if (!it.photo) showToast("찍은 사진이 남아 있지 않아요", "error");
+    setTimeout(() => { const el = document.getElementById("compose"); if (el) scrollTo(0, el.getBoundingClientRect().top + scrollY - 70); }, 80);
+  }
   function saveResult(score, status) {
     const isMe = analyzeMain === "me" || analyzeMain === "나";
     // v1.33: analyze가 상세(profile/forYou/pairing/serving)까지 한 번에 반환 —
@@ -2825,8 +2848,8 @@ function App() {
             </div>
 
             {composing && (
-              <div className="panel" style={{ marginBottom: 18 }}>
-                <People items={people} isOn={(k) => postAuthor === k} onPick={setPostAuthor} onAdd={() => addFriend((nm) => setPostAuthor(nm))} />
+              <div className="panel" id="compose" style={{ marginBottom: 18 }}>
+                <People items={people} isOn={(k) => postAuthor === k} onPick={(k) => { setPostAuthor(k); if (postWine && postWine._look) setPostWineScore(ownScore(entries.find((e) => e.id === postWine._own), k)); }} onAdd={() => addFriend((nm) => setPostAuthor(nm))} />
                 <div style={{ margin: "12px 0" }}>
                   {postImagePreview
                     ? <Preview src={postImagePreview} onRemove={() => { setPostImageData(null); setPostImagePreview(null); }} />
@@ -2857,14 +2880,16 @@ function App() {
                   <div className="panel in2" style={{ marginTop: 10 }}>
                     <div className="row" style={{ alignItems: "flex-start" }}>
                       <div className="g"><div className="name">{postWine.name}</div>
-                        <div className="tiny">{postWine._fromCellar ? "셀러에 있던 술이라 점수와 특성을 불러왔어요" : "올리면 셀러에도 기록돼요"}
-                          {postWine.predictedScore != null ? `, 예측 ${postWine.predictedScore}점` : ""}</div></div>
+                        <div className="tiny">{postWine._look ? (postWine._own != null ? "내 기록에 있는 술이라 그 기록과 이어져요" : postWineScore != null ? "올리면 셀러에도 마신 술로 기록돼요" : "피드에만 올라가요. 점수를 주면 셀러에도 기록돼요")
+                          : postWine._fromCellar ? "셀러에 있던 술이라 점수와 특성을 불러왔어요" : "올리면 셀러에도 기록돼요"}
+                          {postWine.predictedScore != null && !postWine._look ? `, 예측 ${postWine.predictedScore}점` : ""}</div></div>
                       <button className="ib" aria-label="술 빼기" onClick={clearPostWine} style={{ margin: "-10px -10px 0 0" }}><Icon n="x" s={18} /></button>
                     </div>
-                    {postWine.axes && <AxisBars axes={postWine.axes} />}
+                    {postWine.axes && !postWine._look && <AxisBars axes={postWine.axes} />}
                     <div style={{ marginTop: 12 }}>
                       {postWineScore != null
                         ? <div className="row"><ScoreNum mine={postWineScore} /><button className="lnk" onClick={() => setPostWineScore(null)}>지우기</button></div>
+                        : postWine._look && !postWine._ask ? <button className="btn s" onClick={() => setPostWine({ ...postWine, _ask: true })}><Icon n="glass" s={18} />마셨어요, 점수 주기</button>
                         : <ScoreInput initial={postWine.predictedScore} ok="넣기" onSubmit={(s) => setPostWineScore(s)} />}
                     </div>
                   </div>
@@ -4024,7 +4049,7 @@ function App() {
       )}
 
       {showCellarList && <CellarList entries={entries} critics={critics} pair={listPair} myLabel={myLabel} onPair={loadListPairing} onStock={adjustStock} onClose={() => setShowCellarList(false)} />}
-      {lookOpen && <Look entries={entries} onClose={() => setLookOpen(false)} onWish={wishFromLook}
+      {lookOpen && <Look entries={entries} onClose={() => setLookOpen(false)} onWish={wishFromLook} onFeed={postFromLook}
         onOpen={(e) => { setLookOpen(false); gotoCellarItem(e); }}
         onDetail={(name, kind) => { setLookOpen(false); setAnalyzeMode("single"); setTab("add"); analyzeOne(name, kind); }} />}
       <AskHost />

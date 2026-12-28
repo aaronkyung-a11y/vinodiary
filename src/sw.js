@@ -26,7 +26,7 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== APP && k !== DATA) await caches.delete(k);
+    for (const k of await caches.keys()) if (k !== APP && k !== DATA && !k.startsWith("vinodiary-look-")) await caches.delete(k);
     await self.clients.claim();
     for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "vd-build", build: BUILD });
   })());

@@ -24,6 +24,12 @@ function readList() { try { const a = JSON.parse(localStorage.getItem(lsKey()) |
 function writeList(a) { try { localStorage.setItem(lsKey(), JSON.stringify(a.slice(0, 60))); } catch (e) {} }
 export function lookCount() { return readList().length; }
 
+// 본 병의 사진(피드에 올릴 때 쓴다). 커서 목록과 따로 기기 캐시에 둔다
+const PICS = "vinodiary-look-1", picKey = (id) => "./look-pic/" + id;
+async function picPut(id, url) { try { await (await caches.open(PICS)).put(picKey(id), new Response(url)); return true; } catch (e) { return false; } }
+async function picGet(id) { try { const r = await (await caches.open(PICS)).match(picKey(id)); return r ? await r.text() : ""; } catch (e) { return ""; } }
+async function picDrop(ids) { try { const c = await caches.open(PICS); for (const id of ids) await c.delete(picKey(id)); } catch (e) {} }
+
 const late = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("응답이 너무 늦어요")), ms))]);
 const need = (r) => { if (!r || r.error) throw new Error((r && r.error) || "빈 응답"); return r; };
 async function readLabel(imageData) {
@@ -87,7 +93,7 @@ function sharpness(g, w, h) {
   return s2 / n - (s / n) * (s / n);
 }
 
-export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
+export function Look({ entries, onDetail, onWish, onFeed, onOpen, onClose }) {
   const [items, setItems] = useState(readList);
   const [cam, setCam] = useState("start");     // start · on · rest(꺼 둠) · off(허용 안 함·카메라 없음)
   const [reading, setReading] = useState(false);
@@ -95,14 +101,14 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   const [torch, setTorch] = useState(null);    // null: 손전등 없음
   const [open, setOpen] = useState(null);
   const [still, setStill] = useState(null);    // 찍은 장면 { url, id }. id가 있으면 그 병의 결과를 사진 위에 겹친다
-  const vid = useRef(null), body = useRef(null), seenList = useRef(null), stream = useRef(null), file = useRef(null), alive = useRef(true);
+  const vid = useRef(null), body = useRef(null), seenList = useRef(null), last = useRef({}), stream = useRef(null), file = useRef(null), alive = useRef(true);
   const list = useRef(items); list.current = items;
   const st = useRef({ prev: null, still: 0, last: null, busy: false, wait: 0, fails: 0, miss: 0, sh: 0, moved: 0, run: 0, t: 0 });
   const want = useRef(true), camera = useRef(null); // 켜 두려는지 / 켜기·끄기
   useBackClose(true, onClose);
   useLock();
 
-  const put = (fn) => setItems((p) => { const n = fn(p); writeList(n); return n; });
+  const put = (fn) => setItems((p) => { const n = fn(p).slice(0, 60); writeList(n); return n; });
   // 받는 사이 화면을 닫았으면 기기에 적어 둔다(다음에 열면 보임)
   const patch = (id, o) => { const f = (p) => p.map((x) => (x.id === id ? { ...x, ...o } : x)); if (alive.current) put(f); else writeList(f(readList())); };
 
@@ -154,7 +160,11 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     cv.getContext("2d").drawImage(v, ...c, 0, 0, cv.width, cv.height);
     const a = cropOf(v, 1, 1, true), j = Math.min(1, 900 / a[2]), all = document.createElement("canvas");
     all.width = Math.round(a[2] * j); all.height = Math.round(a[3] * j); all.getContext("2d").drawImage(v, ...a, 0, 0, all.width, all.height);
-    return { ...pack(cv), view: all.toDataURL("image/jpeg", 0.8) };
+    // 피드에 올릴 사진: 화면에 안 보이던 옆까지 살려 4:5로
+    const vw = v.videoWidth, vh = v.videoHeight, pw = Math.min(vw, vh * 0.8), ph = pw * 1.25, pic = document.createElement("canvas"), z = Math.min(1, 1080 / pw);
+    const py = Math.max(0, Math.min(vh - ph, a[1] + a[3] * GUIDE.y - ph / 2));
+    pic.width = Math.round(pw * z); pic.height = Math.round(ph * z); pic.getContext("2d").drawImage(v, (vw - pw) / 2, py, pw, ph, 0, 0, pic.width, pic.height);
+    return { ...pack(cv), view: all.toDataURL("image/jpeg", 0.8), pic };
   }
   function pack(cv) {
     const t = document.createElement("canvas"), k = Math.min(108 / cv.width, 156 / cv.height); t.width = Math.round(cv.width * k); t.height = Math.round(cv.height * k);
@@ -177,7 +187,10 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
       const r = await readLabel(s.data);
       if (!alive.current || run !== q.run) return;
       q.fails = 0;
-      if (r.found) { const [id, seen] = add(r, s, Math.round(performance.now() - t0)); rest(seen ? "이미 본 병이에요" : ""); setStill({ url, id }); return; }
+      if (r.found) { const [id, seen] = add(r, s, Math.round(performance.now() - t0)); rest(seen ? "이미 본 병이에요" : ""); setStill({ url, id });
+        last.current = { id, url: s.pic.toDataURL("image/jpeg", 0.85) };
+        picPut(id, last.current.url);
+        return; }
       setStill(null);
       if (++q.miss >= MISS && cam !== "off") { rest("라벨을 못 읽어서 카메라를 껐어요"); return; }
       setHint("라벨을 못 읽었어요. 조금 더 가까이 비춰 주세요.");
@@ -194,11 +207,11 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   function add(r, s, ms) {
     const key = normNm(r.name), had = list.current.find((x) => normNm(x.name) === key);
     if (had) {
-      put((p) => [{ ...had, at: kstNow(), tag: r.tagPrice || had.tag || 0 }, ...p.filter((x) => x.id !== had.id)]);
+      put((p) => [{ ...had, pic: true, at: kstNow(), tag: r.tagPrice || had.tag || 0 }, ...p.filter((x) => x.id !== had.id)]);
       if (had.pred == null && had.err) rate(had);
       return [had.id, true];
     }
-    const it = { id: Date.now(), at: kstNow(), name: r.name, nameKo: r.nameKo || "", kind: r.kind || "wine", tag: r.tagPrice || 0, thumb: s.thumb, readMs: ms, pred: null };
+    const it = { id: Date.now(), at: kstNow(), name: r.name, nameKo: r.nameKo || "", kind: r.kind || "wine", tag: r.tagPrice || 0, thumb: s.thumb, pic: true, readMs: ms, pred: null };
     put((p) => [it, ...p]);
     setOpen(null);
     // 이미 점수를 줬거나 예상을 받아 둔 술이고 가격도 있으면 다시 묻지 않는다
@@ -255,7 +268,7 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
       const k = Math.min(1, 1200 / Math.max(img.width, img.height)), cv = document.createElement("canvas");
       cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
       cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
-      take(pack(cv));
+      take({ ...pack(cv), pic: cv });
     };
     img.onerror = () => { URL.revokeObjectURL(url); setHint("이 사진은 열 수 없어요."); };
     img.src = url;
@@ -265,7 +278,7 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     const on = !torch; tr.applyConstraints({ advanced: [{ torch: on }] }).then(() => setTorch(on)).catch(() => setTorch(null));
   }
   async function clear() {
-    if (await ask({ title: "본 병 목록을 비울까요?", text: "셀러와 위시리스트에 담은 것은 그대로 있어요.", ok: "비우기", danger: true })) { put(() => []); st.current.last = null; setOpen(null); }
+    if (await ask({ title: "본 병 목록을 비울까요?", text: "셀러와 위시리스트에 담은 것은 그대로 있어요.", ok: "비우기", danger: true })) { picDrop(items.map((x) => x.id)); put(() => []); st.current.last = null; setOpen(null); }
   }
 
   // 내 기록과 맞춰 본 뒤 점수순. 아직 점수가 없는 것은 아래로
@@ -283,12 +296,13 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     return { now: l[0] || null, by };
   }, [items, entries]);
 
-  const drop = (id) => { put((p) => p.filter((i) => i.id !== id)); setOpen(null); setStill(null); };
+  const drop = (id) => { put((p) => p.filter((i) => i.id !== id)); picDrop([id]); setOpen(null); setStill((s) => (s && s.id === id ? null : s)); };
   const acts = (x) => (
     <div className="acts lk-a">
       {x.own && <button type="button" className="btn s" onClick={() => onOpen(x.own)}><Icon n="cellar" s={18} />내 기록 보기</button>}
       <button type="button" className="btn s" onClick={() => onDetail(x.it.name, x.it.kind)}><Icon n="glass" s={18} />자세히 분석</button>
       {!x.own && <button type="button" className="btn s" onClick={() => onWish({ ...x.it, pred: x.pred })}><Icon n="wish" s={18} />위시에 담기</button>}
+      {x.it.pic && <button type="button" className="btn s" onClick={async () => onFeed({ ...x.it, pred: x.pred, own: x.own, photo: last.current.id === x.it.id ? last.current.url : await picGet(x.it.id) })}><Icon n="edit" s={18} />피드에 올리기</button>}
     </div>
   );
   const facts = (x) => {

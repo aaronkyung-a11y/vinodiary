@@ -313,7 +313,7 @@ button.tag.hit{background:#3A3019;color:#EBD08F}
 .lk-e{margin-top:auto;padding-top:10px}
 .lk-card .lk-e>.lnk{display:block;min-height:36px;color:var(--text)}
 .look .lk-a{margin-top:8px}
-.lk-a .btn{flex:1;padding-left:10px;padding-right:10px;white-space:nowrap}
+.lk-a .btn{flex:1;flex-direction:column;gap:3px;min-height:56px;padding:0 4px;font-size:13.5px;white-space:nowrap}
 .lk-card .lk-a .btn{background:#14100D99}
 .lk-t{margin-top:6px;min-height:32px}
 .lk-t .tiny{color:var(--faint)}
