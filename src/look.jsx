@@ -5,7 +5,8 @@ import { useBackClose } from "./back.js";
 const { useState, useEffect, useRef, useMemo } = React;
 
 // ── 비춰 보기 ──
-// 카메라를 켜 두고, 병을 비추다 잠깐 멈추면 알아서 한 장 찍어 이름 → 예상 평점·가격 순으로 채운다.
+// 병을 비추다 잠깐 멈추면 알아서 한 장 찍어 이름 → 예상 평점·가격 순으로 채운다.
+// 한 병을 읽으면 카메라를 끈다. 다음 병은 단추를 눌러야 다시 켜진다(보는 동안 엉뚱한 것을 계속 분석하지 않게).
 // 본 병은 점수순 목록으로 쌓이고, 기기에 남는다(프로필별).
 const LOOK_REV = 20261228;     // look·lookRate가 있는 서버. 그 전 서버면 있던 기능(후보 찾기·점수·가격)으로 대신한다
 const TICK = 140;              // 화면을 살피는 간격(ms)
@@ -14,7 +15,7 @@ const STILL = 4;               // 이만큼 연달아 멈춰 있으면 찍는다
 const MOVE = 16;               // 한 번에 화면의 2~4%보다 많이 움직이면 '움직이는 중'
 const CHANGE = 22, NEAR = 9;   // 방금 찍은 장면과 다르다고 보는 차이 / 크게 움직였다 온 뒤에는 조금만 달라도 새 병으로 본다(닮은 라벨)
 const SHARP = 150, BLUR = 40;  // 이만큼 또렷하면 찍는다 / 오래 멈춰 있으면 덜 또렷해도 찍는다
-const AUTO_MAX = 40;           // 한 번 켜서 저절로 찍는 횟수 한도(켜 둔 채 잊었을 때 대비)
+const MISS = 3, IDLE = 60000;  // 못 읽거나 실패가 이만큼 이어지면 / 이만큼 아무 병도 못 찾으면 카메라를 끈다
 const SW = 48, SH = 64, FW = 150, FH = 200;
 const GUIDE = { w: 0.66, h: 0.8 };
 
@@ -85,16 +86,15 @@ function sharpness(g, w, h) {
 
 export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   const [items, setItems] = useState(readList);
-  const [cam, setCam] = useState("start");     // start · on · off(허용 안 함·카메라 없음)
+  const [cam, setCam] = useState("start");     // start · on · rest(꺼 둠) · off(허용 안 함·카메라 없음)
   const [reading, setReading] = useState(false);
   const [hint, setHint] = useState("");
-  const [auto, setAuto] = useState(true);
   const [torch, setTorch] = useState(null);    // null: 손전등 없음
   const [open, setOpen] = useState(null);
-  const vid = useRef(null), stream = useRef(null), file = useRef(null), alive = useRef(true);
+  const vid = useRef(null), body = useRef(null), stream = useRef(null), file = useRef(null), alive = useRef(true);
   const list = useRef(items); list.current = items;
-  const st = useRef({ prev: null, still: 0, last: null, busy: false, wait: 0, fails: 0, shots: 0, sh: 0, moved: 0 });
-  const autoOn = useRef(true); autoOn.current = auto;
+  const st = useRef({ prev: null, still: 0, last: null, busy: false, wait: 0, fails: 0, miss: 0, sh: 0, moved: 0, run: 0, t: 0 });
+  const want = useRef(true), camera = useRef(null); // 켜 두려는지 / 켜기·끄기
   useBackClose(true, onClose);
   useLock();
 
@@ -108,22 +108,24 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     let gone = false;
     const stop = () => { const s = stream.current; stream.current = null; if (s) s.getTracks().forEach((t) => t.stop()); };
     const start = async () => {
-      if (stream.current || document.hidden) return;
+      if (stream.current || document.hidden || !want.current) return;
       const md = navigator.mediaDevices;
       if (!md || !md.getUserMedia) { setCam("off"); return; }
       try {
         const s = await md.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-        if (gone || document.hidden) { s.getTracks().forEach((t) => t.stop()); return; }
+        if (gone || document.hidden || !want.current || stream.current) { s.getTracks().forEach((t) => t.stop()); return; }
         stream.current = s;
         const tr = s.getVideoTracks()[0], cap = (tr.getCapabilities && tr.getCapabilities()) || {};
         setTorch(cap.torch ? false : null);
         if ((cap.focusMode || []).includes("continuous")) tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
         if (vid.current) { vid.current.srcObject = s; await vid.current.play().catch(() => {}); }
-        st.current.prev = null; st.current.still = 0;
+        if (stream.current !== s) return; // 켜지는 사이에 멈추기를 눌렀다
+        Object.assign(st.current, { prev: null, still: 0, sh: 0, moved: 0, t: Date.now() });
         setCam("on");
-      } catch (e) { if (!gone) setCam("off"); }
+      } catch (e) { if (!gone && want.current) setCam("off"); }
     };
     const vis = () => { if (document.hidden) { stop(); setCam((c) => (c === "on" ? "start" : c)); } else start(); };
+    camera.current = { start, stop };
     start();
     document.addEventListener("visibilitychange", vis);
     // 서버를 미리 깨우고 내 점수 기록을 준비시킨다
@@ -131,6 +133,16 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     return () => { gone = true; alive.current = false; document.removeEventListener("visibilitychange", vis); stop(); };
   }, []);
 
+  // 카메라를 끈다. 받는 중이던 라벨 읽기도 버린다
+  function rest(msg) {
+    want.current = cam === "off"; st.current.run++; st.current.busy = false;
+    camera.current.stop(); setTorch((t) => (t === null ? null : false));
+    setReading(false); setHint(msg || ""); setCam((c) => (c === "off" ? c : "rest"));
+  }
+  function again() {
+    want.current = true; Object.assign(st.current, { fails: 0, miss: 0, wait: 0 });
+    setHint(""); setOpen(null); setCam("start"); body.current.scrollTop = 0; camera.current.start();
+  }
   function shot() {
     const v = vid.current; if (!v || !v.videoWidth) return null;
     const c = cropOf(v, 1.12, 1.2), k = Math.min(1, 1200 / Math.max(c[2], c[3]));
@@ -147,31 +159,35 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   async function take(s) {
     const q = st.current;
     if (!s || q.busy) return;
+    const run = ++q.run;
     q.busy = true; q.still = 0;
+    if (vid.current) vid.current.pause(); // 찍은 장면에서 화면을 멈춰, 폰을 내려도 된다는 것을 알린다
     setReading(true); setHint("");
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
     const t0 = performance.now();
     try {
       const r = await readLabel(s.data);
-      if (!alive.current) return;
+      if (!alive.current || run !== q.run) return;
       q.fails = 0;
-      if (!r.found) { setHint("라벨을 못 읽었어요. 조금 더 가까이 비춰 주세요."); return; }
-      add(r, s, Math.round(performance.now() - t0));
+      if (r.found) { const seen = add(r, s, Math.round(performance.now() - t0)); rest(seen ? "이미 본 병이에요" : ""); return; }
+      if (++q.miss >= MISS && cam !== "off") { rest("라벨을 못 읽어서 카메라를 껐어요"); return; }
+      setHint("라벨을 못 읽었어요. 조금 더 가까이 비춰 주세요.");
     } catch (e) {
-      if (!alive.current) return;
-      q.fails++; q.last = null; q.wait = Date.now() + 3000;
-      if (q.fails >= 3) { setAuto(false); setHint("연결이 계속 안 돼서 자동 촬영을 껐어요. 잠시 뒤 단추를 눌러 찍어 주세요."); }
-      else setHint("읽지 못했어요. 잠시 뒤 다시 해 볼게요.");
-    } finally { q.busy = false; if (alive.current) setReading(false); }
+      if (!alive.current || run !== q.run) return;
+      q.last = null; q.wait = Date.now() + 3000;
+      if (++q.fails >= MISS && cam !== "off") { rest("연결이 안 돼서 카메라를 껐어요"); return; }
+      setHint("읽지 못했어요. 잠시 뒤 다시 해 볼게요.");
+    }
+    q.busy = false; q.prev = null; setReading(false);
+    if (vid.current) vid.current.play().catch(() => {});
   }
 
   function add(r, s, ms) {
     const key = normNm(r.name), had = list.current.find((x) => normNm(x.name) === key);
     if (had) {
-      setHint("이미 본 병이에요.");
       put((p) => [{ ...had, at: kstNow(), tag: r.tagPrice || had.tag || 0 }, ...p.filter((x) => x.id !== had.id)]);
       if (had.pred == null && had.err) rate(had);
-      return;
+      return true;
     }
     const it = { id: Date.now(), at: kstNow(), name: r.name, nameKo: r.nameKo || "", kind: r.kind || "wine", tag: r.tagPrice || 0, thumb: s.thumb, readMs: ms, pred: null };
     put((p) => [it, ...p]);
@@ -200,21 +216,21 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     const ca = a.getContext("2d", { willReadFrequently: true }), cb = b.getContext("2d", { willReadFrequently: true });
     const id = setInterval(() => {
       const v = vid.current, q = st.current;
-      if (!v || v.readyState < 2 || !v.videoWidth || document.hidden) return;
+      if (!v || q.busy || v.readyState < 2 || !v.videoWidth || document.hidden) return;
+      if (Date.now() - q.t > IDLE) { rest("한동안 병이 안 보여서 카메라를 껐어요"); return; }
       const c = cropOf(v);
       ca.drawImage(v, ...c, 0, 0, SW, SH);
       const g = even(gray(ca, SW, SH)), mv = q.prev ? diff(g, q.prev) : 99;
       q.prev = g;
       if (mv > MOVE) { q.still = 0; q.sh = 0; if (mv > MOVE * 1.5) q.moved++; return; }
       q.still++;
-      if (!autoOn.current || q.busy || q.still < STILL || Date.now() < q.wait) return;
-      if (q.last && apart(g, q.last) < (q.moved > 2 ? NEAR : CHANGE)) return; // 방금 찍은 그 장면
+      if (q.still < STILL || Date.now() < q.wait) return;
+      if (q.last && q.still < 18 && apart(g, q.last) < (q.moved > 2 ? NEAR : CHANGE)) return; // 방금 찍은 그 장면(2.5초 넘게 들고 있으면 찍는다)
       cb.drawImage(v, ...c, 0, 0, FW, FH);
       const sh = sharpness(even(gray(cb, FW, FH)), FW, FH), up = sh > q.sh * 1.15, long = q.still >= 16;
       q.sh = sh;
       if (long ? sh < BLUR : sh < SHARP || up) return; // 초점이 맞아 가는 중이면 기다린다
       q.sh = 0; q.moved = 0; q.last = g;
-      if (++q.shots > AUTO_MAX) { q.shots = 0; setAuto(false); setHint(AUTO_MAX + "번 넘게 찍어서 자동 촬영을 껐어요. 더 보려면 '자동'을 켜 주세요."); return; }
       take(shot());
     }, TICK);
     return () => clearInterval(id);
@@ -281,10 +297,16 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     : x.score < 0 ? <button type="button" className="btn s" onClick={(ev) => { ev.stopPropagation(); rate(x.it); }}><Icon n="refresh" s={16} />평점 다시 받기</button> : null);
 
   const now = rows.now, sec = (ms) => (ms / 1000).toFixed(1) + "초";
-  const say = reading ? "라벨 읽는 중" : hint || (cam === "on" ? (auto ? "병을 가운데 두고 잠깐 멈춰 주세요" : "병을 가운데 두고 단추를 눌러 주세요") : "");
+  const say = reading ? "찍었어요. 라벨 읽는 중" : hint || (cam === "on" ? "병을 가운데 두고 잠깐 멈춰 주세요" : cam === "start" ? "카메라 켜는 중" : "");
   return (
     <div className="look" role="dialog" aria-modal="true" aria-label="비춰 보기">
-      <div className="lk-v">
+      {cam === "rest" ? (
+        <div className="lk-bar">
+          <button type="button" className="ib" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
+          <h2 className="h2 g">비춰 보기</h2>
+          <span className="tiny" role="status">{hint || "카메라 꺼짐"}</span>
+        </div>
+      ) : <div className="lk-v">
         {cam !== "off" && <video ref={vid} muted playsInline autoPlay aria-label="카메라 화면" />}
         {cam === "off" ? (
           <div className="lk-off">
@@ -297,19 +319,19 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
           <button type="button" className="lk-b" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
           <span className="g" />
           {torch !== null && <button type="button" className="lk-b" aria-label="손전등" aria-pressed={torch} onClick={light}><Icon n="bolt" s={20} /></button>}
-          {cam === "on" && <button type="button" className="lk-b t" aria-pressed={auto} onClick={() => { st.current.shots = 0; st.current.fails = 0; st.current.last = null; setHint(""); setAuto(!auto); }}>{auto ? "자동 켜짐" : "자동 꺼짐"}</button>}
+          {cam !== "off" && <button type="button" className="lk-b t" onClick={() => rest()}>멈추기</button>}
         </div>
         {say && <div className="lk-say" role="status">{reading && <Spin s={16} />}{say}</div>}
         {cam === "on" && <button type="button" className="lk-shot" aria-label="지금 찍기" disabled={reading} onClick={byHand} />}
-      </div>
+      </div>}
       <input ref={file} type="file" accept="image/*" hidden onChange={onFile} />
 
-      <div className="lk-l">
+      <div className="lk-l" ref={body}>
         {!now ? (
-          <div className="sub" style={{ padding: "22px 4px", lineHeight: 1.6 }}>병을 비추고 잠깐 멈추면 이름, 대략 가격, 내 예상 평점이 차례로 나와요. 본 병은 여기에 점수순으로 쌓여요.</div>
+          <div className="sub" style={{ padding: "22px 4px", lineHeight: 1.6 }}>병을 비추고 잠깐 멈추면 이름, 대략 가격, 내 예상 평점이 차례로 나와요. 한 병을 읽으면 카메라는 꺼지고, 본 병은 여기에 점수순으로 쌓여요.</div>
         ) : (
           <>
-            <section className="lk-now" key={now.it.id}>
+            <section className={"lk-now" + (reading ? " old" : "")} key={now.it.id}>
               <div className="row" style={{ alignItems: "flex-start", gap: 14 }}>
                 <div className="g">
                   <div className="tiny">방금 본 병</div>
@@ -319,8 +341,11 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
                 <div className="lk-big">{now.score >= 0 ? <><b className={now.mine != null ? "" : "est"}>{now.score}</b><span>{now.mine != null ? "내 점수" : "예상 평점"}</span></> : null}</div>
               </div>
               {scoreOf(now)}
-              {facts(now)}
-              {now.mine == null && now.it.why && <div className="sub" style={{ marginTop: 6 }}>{now.it.why}</div>}
+              <div className="row lk-i">
+                {now.it.thumb && <img src={now.it.thumb} alt="" />}
+                <div className="g">{facts(now)}
+                  {now.mine == null && now.it.why && <div className="sub" style={{ marginTop: 6 }}>{now.it.why}</div>}</div>
+              </div>
               {acts(now)}
               {now.it.readMs > 0 && <div className="tiny" style={{ marginTop: 10, color: "var(--faint)" }}>이름 {sec(now.it.readMs)}{now.it.rateMs ? `, 평점과 가격 ${sec(now.it.rateMs)}` : ""} 걸림</div>}
             </section>
@@ -347,6 +372,7 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
           </>
         )}
       </div>
+      {cam === "rest" && <div className="lk-foot"><button type="button" className="btn p" onClick={again}><Icon n="camera" s={20} />{now ? "다음 병 비추기" : "병 비추기"}</button></div>}
     </div>
   );
 }
