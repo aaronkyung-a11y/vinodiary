@@ -224,6 +224,7 @@ button.tag.hit{background:#3A3019;color:#EBD08F}
 .sheet>header .h2{font-size:20px}
 .sheet>.bd{overflow-y:auto;overscroll-behavior:contain;padding:4px 20px calc(var(--safe-b) + 24px);-webkit-overflow-scrolling:touch}
 .sheet .in{background:var(--bg)}
+.sheet .stick{position:sticky;top:-4px;z-index:3;background:var(--s1);padding:4px 0 10px}
 @keyframes up{from{transform:translateY(40px);opacity:.4}}
 @keyframes fd{from{opacity:0}}
 .menu button.m{display:flex;width:100%;gap:14px;align-items:center;text-align:left;padding:14px 0;border-top:1px solid var(--line);min-height:60px}

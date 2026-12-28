@@ -260,6 +260,7 @@ export const NAME_VARIANTS = [
   ["il grigio", "일그리지오"],
   ["gran selezione", "그란셀레지오네", "그란셀레찌오네", "그란셀리지오네"],
   ["sena", "세냐"],
+  ["tignanello", "티냐넬로", "티그나넬로"],
   // 라벨에 흔한 낱말 — 영문 이름만 있는 기록·TOP 100을 한글로 찾을 때
   ["classico", "클라시코", "클라씨코"],
   ["riserva", "리제르바", "리세르바", "리저바"],
@@ -349,11 +350,27 @@ export function searchTerms(raw, koAlias) {
   SRCH_Q = { raw: r, terms };
   return terms;
 }
+// 이름에 "Champagne"이 없는 샴페인(Agrapart, Krug, Dom Pérignon…)도 "샴페인"으로 찾히게, 생산자 이름으로 알아본다(v2.8).
+// 낱말 통째로만 본다. 같은 집이 다른 나라에서 만드는 스파클링(Roederer Estate, Mumm Napa 등)은 뺀다.
+const CHAMP_BY = new RegExp("(^| )(" + ["agrapart", "alfred gratien", "andre clouet", "andre jacquart", "armand de brignac", "ayala", "benoit lahaye", "bereche",
+  "besserat de bellefon", "billecart salmon", "bollinger", "bruno paillard", "canard duchene", "cattier", "cedric bouchard", "charles heidsieck", "chartogne taillet",
+  "david leclapart", "leclapart", "de sousa", "de venoge", "delamotte", "deutz", "dhondt grellet", "diebolt vallois", "dom perignon", "drappier", "duval leroy",
+  "egly ouriet", "emmanuel brochet", "eric rodez", "franck pascal", "gaston chiquet", "gatinois", "georges laval", "gosset", "guy charlemagne", "guy larmandier",
+  "heidsieck", "henri giraud", "henriot", "hure freres", "jacques lassaigne", "jacques selosse", "selosse", "jacquesson", "jerome prevost", "krug", "lallier", "lanson",
+  "larmandier bernier", "laurent perrier", "leclerc briant", "lenoble", "louis roederer", "mailly grand cru", "marc hebrart", "marguet", "marie courtin", "moet",
+  "mousse fils", "mumm", "nicolas feuillatte", "nicolas maillart", "paul bara", "perrier jouet", "philipponnat", "pierre gerbais", "pierre gimonnet", "pierre moncuit",
+  "pierre paillard", "pierre peters", "piper heidsieck", "ployez jacquemart", "pol roger", "pommery", "roses de jeanne", "ruinart", "savart", "suenen", "taittinger",
+  "tarlant", "telmont", "thienot", "ulysse collin", "veuve clicquot", "veuve fourny", "vilmart", "vouette et sorbee"].join("|") + ")( |$)");
+const NOT_CHAMP = /(^| )(napa|california|estate|anderson|carneros|oregon|australia|argentina|brasil|china|india|cava|prosecco|cremant|cask|whisky|whiskey|cognac)( |$)/;
+export function champagneBy(name) {
+  const n = safeStr(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
+  return CHAMP_BY.test(n) && !NOT_CHAMP.test(n);
+}
 // 찾는 대상: 영문명·한글명·타입·품종·지역·닮은 것·메모 — 접고 띄어쓰기 없앤 한 줄
 export const searchHayOf = memoE((e) => {
   const inf = (e && e.info) || {};
   return srchKey([e && e.name, e && e.nameKo, e && e.subtype, e && e.resembles,
-    inf.grapes, inf.region, inf.cask, inf.caskRegion, e && e.note].map((x) => safeStr(x)).filter(Boolean).join(" "));
+    inf.grapes, inf.region, inf.cask, inf.caskRegion, e && e.note, champagneBy(e && e.name) ? "champagne" : ""].map((x) => safeStr(x)).filter(Boolean).join(" "));
 });
 export function searchMatch(e, raw, koAlias) {
   const terms = searchTerms(raw, koAlias);

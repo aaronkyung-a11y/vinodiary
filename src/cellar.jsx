@@ -1,5 +1,5 @@
-import { safeStr, criticKey, ownPhoto, priceLabel, SHOW_QUIZ } from "./lib.js";
-import { Icon, Spin, Chip, KindDot, kindName, People, Note, Details, InfoTable, Sheet, ScoreInput, ScoreNum, AxisBars,
+import { safeStr, criticKey, ownPhoto, priceLabel, SHOW_QUIZ, searchMatch, KO_ALIAS } from "./lib.js";
+import { Icon, Spin, Chip, Search, KindDot, kindName, People, Note, Details, InfoTable, Sheet, ScoreInput, ScoreNum, AxisBars,
   CriticBadges, T100Badges, BottleThumb } from "./ui.jsx";
 import { RegionMap } from "./map.jsx";
 
@@ -182,6 +182,7 @@ function EditForm({ v, set, onCancel, onSave }) {
 
 // 셀러 리스트 — 보유 병을 메뉴판처럼. 같은 술이 여러 기록이면 한 줄로 합쳐 보인다
 export function CellarList({ entries, critics, pair, myLabel, onPair, onStock, onClose }) {
+  const [q, setQ] = useState("");
   const map = {};
   entries.filter((e) => (Number(e.stock) || 0) > 0).forEach((e) => {
     const k = safeStr(e.name).trim().toLowerCase().replace(/\s+/g, "");
@@ -192,7 +193,10 @@ export function CellarList({ entries, critics, pair, myLabel, onPair, onStock, o
     if (g.myScore == null && e.myScore != null) g.myScore = e.myScore;
     if (g.predictedScore == null && e.predictedScore != null) g.predictedScore = e.predictedScore;
   });
-  const held = Object.values(map);
+  const held = Object.values(map), finding = !!q.trim();
+  // 합친 줄은 원래 기록 중 하나라도 맞으면 나온다
+  const hit = finding ? held.filter((g) => g._m.some((e) => searchMatch(e, q, KO_ALIAS))) : held;
+  const bottles = (l) => l.reduce((t, g) => t + g.stock, 0);
   const row = (g) => {
     const lp = pair[g.id] || {}, d = lp.data;
     const crit = g._m.find((m) => m.info && m.info.critics && m.info.critics.length) || g._m.find((m) => m.info && m.info.bottle) || g;
@@ -234,10 +238,13 @@ export function CellarList({ entries, critics, pair, myLabel, onPair, onStock, o
   ));
   return (
     <Sheet full title="셀러 리스트" onClose={onClose}
-      sub={`${myLabel}, ${held.length}종 ${held.reduce((t, g) => t + g.stock, 0)}병. 술을 누르면 어울리는 음식을 추천해요`}>
+      sub={`${myLabel}, ${held.length}종 ${bottles(held)}병. 술을 누르면 어울리는 음식을 추천해요`}>
       {!held.length && <div className="empty"><b>보유한 병이 없어요</b>셀러에서 기록을 펼쳐 병 수를 넣으면 여기에 모여요.</div>}
-      {sec("와인", held.filter((g) => g.kind !== "whisky"))}
-      {sec("위스키", held.filter((g) => g.kind === "whisky"))}
+      {held.length > 5 && <div className="stick"><Search value={q} onChange={setQ} label="셀러 리스트에서 찾기" placeholder="이름, 품종, 지역으로 찾기" />
+        {finding && hit.length > 0 && <div className="tiny" role="status" style={{ marginTop: 8 }}>{hit.length}종 {bottles(hit)}병</div>}</div>}
+      {finding && !hit.length && <div className="empty"><b>보유한 병 중에는 없어요</b>다 마신 술이나 위시까지 찾으려면 셀러 화면의 찾기를 쓰세요.</div>}
+      {sec("와인", hit.filter((g) => g.kind !== "whisky"))}
+      {sec("위스키", hit.filter((g) => g.kind === "whisky"))}
     </Sheet>
   );
 }

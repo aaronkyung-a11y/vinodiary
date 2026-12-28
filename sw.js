@@ -1,9 +1,9 @@
 // Vino·Diary 서비스워커 (build.mjs가 만든 파일 — 고칠 때는 src/sw.js)
 // 앱 파일은 기기에 담아 두고 바로 연다. 새 배포본은 뒤에서 통째로 받은 다음 한 번에 바꾼다.
-const BUILD = "v2.7-3e4bd66557";
+const BUILD = "v2.8-8766d7022e";
 const APP = "vinodiary-app-" + BUILD;
 const DATA = "vinodiary-data-1";
-const CORE = ["./index.html","./assets/vendor-f5d719aa39.js","./assets/app-437b2f08fe.js","./assets/fonts/spectral-500.woff2","./assets/fonts/spectral-600.woff2","./assets/fonts/spectral-ext-500.woff2"];
+const CORE = ["./index.html","./assets/vendor-f5d719aa39.js","./assets/app-6ef8b8a2e8.js","./assets/fonts/spectral-500.woff2","./assets/fonts/spectral-600.woff2","./assets/fonts/spectral-ext-500.woff2"];
 const EXTRA = ["./manifest.json","./assets/icon-w192.png","./assets/icon-w512.png","./assets/leaflet.js","./assets/leaflet.css"];
 
 const fresh = (u) => fetch(new Request(u, { cache: "reload" })).then((r) => {
