@@ -17,7 +17,7 @@ const CHANGE = 22, NEAR = 9;   // 방금 찍은 장면과 다르다고 보는 �
 const SHARP = 150, BLUR = 40;  // 이만큼 또렷하면 찍는다 / 오래 멈춰 있으면 덜 또렷해도 찍는다
 const MISS = 3, IDLE = 60000;  // 못 읽거나 실패가 이만큼 이어지면 / 이만큼 아무 병도 못 찾으면 카메라를 끈다
 const SW = 48, SH = 64, FW = 150, FH = 200;
-const GUIDE = { w: 0.66, h: 0.8 };
+const GUIDE = { w: 0.7, h: 0.5, y: 0.33 }; // 화면 위쪽 가운데. 결과는 그 바로 아래에 겹쳐 나온다
 
 const lsKey = () => "vinodiary:look:" + getProfile();
 function readList() { try { const a = JSON.parse(localStorage.getItem(lsKey()) || "[]"); return Array.isArray(a) ? a.filter((x) => x && x.id && x.name) : []; } catch (e) { return []; } }
@@ -43,11 +43,14 @@ async function rateName(name, kind) {
   return { score: one ? one.score : null, why: one ? one.why : "", price: (p && p.price) || "", same: "" };
 }
 
-// 화면에서 병이 놓이는 가운데 칸이 원본 영상의 어디인지
-function cropOf(v, padW = 1, padH = 1) {
+// 화면에서 병이 놓이는 칸이 원본 영상의 어디인지. seen은 화면에 보이는 부분 전체
+function cropOf(v, padW = 1, padH = 1, seen = false) {
   const bw = v.clientWidth, bh = v.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
-  const k = Math.max(bw / vw, bh / vh), w = Math.min(vw, (bw * Math.min(1, GUIDE.w * padW)) / k), h = Math.min(vh, (bh * Math.min(1, GUIDE.h * padH)) / k);
-  return [(vw - w) / 2, (vh - h) / 2, w, h];
+  const k = Math.max(bw / vw, bh / vh), sw = bw / k, sh = bh / k;
+  if (seen) return [(vw - sw) / 2, (vh - sh) / 2, sw, sh];
+  const w = sw * Math.min(1, GUIDE.w * padW), h = sh * Math.min(1, GUIDE.h * padH);
+  const y = Math.max(0, Math.min(sh - h, sh * GUIDE.y - h / 2)); // 덧댄 만큼 화면 밖으로 나가지 않게
+  return [(vw - w) / 2, (vh - sh) / 2 + y, w, h];
 }
 function gray(ctx, w, h) {
   const d = ctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
@@ -91,7 +94,8 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   const [hint, setHint] = useState("");
   const [torch, setTorch] = useState(null);    // null: 손전등 없음
   const [open, setOpen] = useState(null);
-  const vid = useRef(null), body = useRef(null), stream = useRef(null), file = useRef(null), alive = useRef(true);
+  const [still, setStill] = useState(null);    // 찍은 장면 { url, id }. id가 있으면 그 병의 결과를 사진 위에 겹친다
+  const vid = useRef(null), body = useRef(null), seenList = useRef(null), stream = useRef(null), file = useRef(null), alive = useRef(true);
   const list = useRef(items); list.current = items;
   const st = useRef({ prev: null, still: 0, last: null, busy: false, wait: 0, fails: 0, miss: 0, sh: 0, moved: 0, run: 0, t: 0 });
   const want = useRef(true), camera = useRef(null); // 켜 두려는지 / 켜기·끄기
@@ -137,18 +141,20 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   function rest(msg) {
     want.current = cam === "off"; st.current.run++; st.current.busy = false;
     camera.current.stop(); setTorch((t) => (t === null ? null : false));
-    setReading(false); setHint(msg || ""); setCam((c) => (c === "off" ? c : "rest"));
+    setReading(false); setStill(null); setHint(msg || ""); setCam((c) => (c === "off" ? c : "rest"));
   }
   function again() {
     want.current = true; Object.assign(st.current, { fails: 0, miss: 0, wait: 0 });
-    setHint(""); setOpen(null); setCam("start"); body.current.scrollTop = 0; camera.current.start();
+    setHint(""); setOpen(null); setStill(null); setCam("start"); body.current.scrollTop = 0; camera.current.start();
   }
   function shot() {
     const v = vid.current; if (!v || !v.videoWidth) return null;
-    const c = cropOf(v, 1.12, 1.2), k = Math.min(1, 1200 / Math.max(c[2], c[3]));
+    const c = cropOf(v, 1.15, 1.44), k = Math.min(1, 1200 / Math.max(c[2], c[3]));
     const cv = document.createElement("canvas"); cv.width = Math.round(c[2] * k); cv.height = Math.round(c[3] * k);
     cv.getContext("2d").drawImage(v, ...c, 0, 0, cv.width, cv.height);
-    return pack(cv);
+    const a = cropOf(v, 1, 1, true), j = Math.min(1, 900 / a[2]), all = document.createElement("canvas");
+    all.width = Math.round(a[2] * j); all.height = Math.round(a[3] * j); all.getContext("2d").drawImage(v, ...a, 0, 0, all.width, all.height);
+    return { ...pack(cv), view: all.toDataURL("image/jpeg", 0.8) };
   }
   function pack(cv) {
     const t = document.createElement("canvas"), k = Math.min(108 / cv.width, 156 / cv.height); t.width = Math.round(cv.width * k); t.height = Math.round(cv.height * k);
@@ -162,6 +168,8 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     const run = ++q.run;
     q.busy = true; q.still = 0;
     if (vid.current) vid.current.pause(); // 찍은 장면에서 화면을 멈춰, 폰을 내려도 된다는 것을 알린다
+    const url = s.view || "data:image/jpeg;base64," + s.data;
+    setStill({ url, id: null });
     setReading(true); setHint("");
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
     const t0 = performance.now();
@@ -169,12 +177,13 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
       const r = await readLabel(s.data);
       if (!alive.current || run !== q.run) return;
       q.fails = 0;
-      if (r.found) { const seen = add(r, s, Math.round(performance.now() - t0)); rest(seen ? "이미 본 병이에요" : ""); return; }
+      if (r.found) { const [id, seen] = add(r, s, Math.round(performance.now() - t0)); rest(seen ? "이미 본 병이에요" : ""); setStill({ url, id }); return; }
+      setStill(null);
       if (++q.miss >= MISS && cam !== "off") { rest("라벨을 못 읽어서 카메라를 껐어요"); return; }
       setHint("라벨을 못 읽었어요. 조금 더 가까이 비춰 주세요.");
     } catch (e) {
       if (!alive.current || run !== q.run) return;
-      q.last = null; q.wait = Date.now() + 3000;
+      setStill(null); q.last = null; q.wait = Date.now() + 3000;
       if (++q.fails >= MISS && cam !== "off") { rest("연결이 안 돼서 카메라를 껐어요"); return; }
       setHint("읽지 못했어요. 잠시 뒤 다시 해 볼게요.");
     }
@@ -187,15 +196,16 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     if (had) {
       put((p) => [{ ...had, at: kstNow(), tag: r.tagPrice || had.tag || 0 }, ...p.filter((x) => x.id !== had.id)]);
       if (had.pred == null && had.err) rate(had);
-      return true;
+      return [had.id, true];
     }
     const it = { id: Date.now(), at: kstNow(), name: r.name, nameKo: r.nameKo || "", kind: r.kind || "wine", tag: r.tagPrice || 0, thumb: s.thumb, readMs: ms, pred: null };
     put((p) => [it, ...p]);
     setOpen(null);
     // 이미 점수를 줬거나 예상을 받아 둔 술이고 가격도 있으면 다시 묻지 않는다
     const m = matchOwn(entries, it.name), e = m && m.exact ? m.e : null;
-    if (e && (e.myScore != null || e.predictedScore != null) && e.info && e.info.price) return;
+    if (e && (e.myScore != null || e.predictedScore != null) && e.info && e.info.price) return [it.id, false];
     rate(it);
+    return [it.id, false];
   }
   async function rate(it) {
     patch(it.id, { wait: true, err: false });
@@ -273,12 +283,12 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
     return { now: l[0] || null, by };
   }, [items, entries]);
 
+  const drop = (id) => { put((p) => p.filter((i) => i.id !== id)); setOpen(null); setStill(null); };
   const acts = (x) => (
-    <div className="acts" style={{ marginTop: 12 }}>
+    <div className="acts lk-a">
       {x.own && <button type="button" className="btn s" onClick={() => onOpen(x.own)}><Icon n="cellar" s={18} />내 기록 보기</button>}
       <button type="button" className="btn s" onClick={() => onDetail(x.it.name, x.it.kind)}><Icon n="glass" s={18} />자세히 분석</button>
       {!x.own && <button type="button" className="btn s" onClick={() => onWish({ ...x.it, pred: x.pred })}><Icon n="wish" s={18} />위시에 담기</button>}
-      <button type="button" className="btn s q" onClick={() => { put((p) => p.filter((i) => i.id !== x.it.id)); setOpen(null); }}><Icon n="x" s={18} />빼기</button>
     </div>
   );
   const facts = (x) => {
@@ -296,83 +306,100 @@ export function Look({ entries, onDetail, onWish, onOpen, onClose }) {
   const scoreOf = (x) => (x.it.wait && x.score < 0 ? <span className="tiny row" style={{ gap: 6 }}><Spin s={16} />예상 평점 계산 중</span>
     : x.score < 0 ? <button type="button" className="btn s" onClick={(ev) => { ev.stopPropagation(); rate(x.it); }}><Icon n="refresh" s={16} />평점 다시 받기</button> : null);
 
-  const now = rows.now, sec = (ms) => (ms / 1000).toFixed(1) + "초";
+  const now = rows.now, sec = (ms) => (ms / 1000).toFixed(1) + "초", live = cam === "on" || cam === "start";
+  const over = !live && still && now && still.id === now.it.id; // 찍은 사진 위에 결과를 겹쳐 보인다
   const say = reading ? "찍었어요. 라벨 읽는 중" : hint || (cam === "on" ? "병을 가운데 두고 잠깐 멈춰 주세요" : cam === "start" ? "카메라 켜는 중" : "");
+  const toList = () => { if (live) rest(); setTimeout(() => seenList.current && seenList.current.scrollIntoView({ block: "start", behavior: "smooth" }), 60); };
+  const card = () => {
+    const at = rows.by.find((x) => x.it.id === now.it.id);
+    return (
+      <section className={over ? "lk-card" : "lk-now"} key={now.it.id}>
+        <div className="row" style={{ alignItems: "flex-start", gap: 14 }}>
+          <div className="g">
+            <div className="tiny">{(over && hint) || "방금 본 병"}</div>
+            <div className="name l">{now.it.name}</div>
+            {now.it.nameKo && <div className="ko">{now.it.nameKo}</div>}
+          </div>
+          <div className="lk-big">{now.score >= 0 ? <><b className={now.mine != null ? "" : "est"}>{now.score}</b><span>{now.mine != null ? "내 점수" : "예상 평점"}</span></> : null}</div>
+        </div>
+        {scoreOf(now)}
+        <div className="row lk-i">
+          {!over && now.it.thumb && <img src={now.it.thumb} alt="" />}
+          <div className="g">{facts(now)}
+            {now.mine == null && now.it.why && <div className="sub" style={{ marginTop: 4 }}>{now.it.why}</div>}</div>
+        </div>
+        <div className="lk-e">
+          {rows.by.length > 1 && over && <button type="button" className="lnk" onClick={toList}>본 병 {rows.by.length}종{at && at.rank ? ` 중 ${at.rank}위` : ""}, 비교해 보기</button>}
+          {acts(now)}
+          <div className="row lk-t">
+            <span className="tiny g">{now.it.readMs > 0 && `이름 ${sec(now.it.readMs)}${now.it.rateMs ? `, 평점과 가격 ${sec(now.it.rateMs)}` : ""} 걸림`}</span>
+            <button type="button" className="lnk" onClick={() => drop(now.it.id)}>목록에서 빼기</button>
+          </div>
+        </div>
+      </section>
+    );
+  };
+  const stage = live || over || reading;
   return (
     <div className="look" role="dialog" aria-modal="true" aria-label="비춰 보기">
-      {cam === "rest" ? (
-        <div className="lk-bar">
-          <button type="button" className="ib" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
-          <h2 className="h2 g">비춰 보기</h2>
-          <span className="tiny" role="status">{hint || "카메라 꺼짐"}</span>
-        </div>
-      ) : <div className="lk-v">
-        {cam !== "off" && <video ref={vid} muted playsInline autoPlay aria-label="카메라 화면" />}
-        {cam === "off" ? (
-          <div className="lk-off">
-            <div className="h2">카메라를 쓸 수 없어요</div>
-            <div className="sub" style={{ margin: "6px 0 14px" }}>브라우저 설정에서 이 앱의 카메라를 허용해 주세요. 사진을 골라도 똑같이 볼 수 있어요.</div>
-            <button type="button" className="btn" disabled={reading} onClick={() => file.current.click()}><Icon n="image" s={20} />{reading ? "라벨 읽는 중" : "사진 고르기"}</button>
+      <div className={"lk-l" + (live || reading ? " fix" : "")} ref={body}>
+        {stage ? (
+          <div className="lk-v">
+            {live && <video ref={vid} muted playsInline autoPlay aria-label="카메라 화면" />}
+            {still && <img className="lk-s" src={still.url} alt="" />}
+            {!over && <div className={"lk-g" + (reading ? " go" : "")} style={{ width: GUIDE.w * 100 + "%", height: GUIDE.h * 100 + "%", top: GUIDE.y * 100 + "%" }} aria-hidden="true"><i /><i /><i /><i /></div>}
+            <div className="lk-top">
+              <button type="button" className="lk-b" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
+              <span className="g" />
+              {live && torch !== null && <button type="button" className="lk-b" aria-label="손전등" aria-pressed={torch} onClick={light}><Icon n="bolt" s={20} /></button>}
+            </div>
+            {!over && say && <div className="lk-say" role="status">{reading && <Spin s={16} />}{say}</div>}
+            {over && card()}
           </div>
-        ) : <div className={"lk-g" + (reading ? " go" : "")} style={{ width: GUIDE.w * 100 + "%", height: GUIDE.h * 100 + "%" }} aria-hidden="true"><i /><i /><i /><i /></div>}
-        <div className="lk-top">
-          <button type="button" className="lk-b" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
-          <span className="g" />
-          {torch !== null && <button type="button" className="lk-b" aria-label="손전등" aria-pressed={torch} onClick={light}><Icon n="bolt" s={20} /></button>}
-          {cam !== "off" && <button type="button" className="lk-b t" onClick={() => rest()}>멈추기</button>}
-        </div>
-        {say && <div className="lk-say" role="status">{reading && <Spin s={16} />}{say}</div>}
-        {cam === "on" && <button type="button" className="lk-shot" aria-label="지금 찍기" disabled={reading} onClick={byHand} />}
-      </div>}
-      <input ref={file} type="file" accept="image/*" hidden onChange={onFile} />
-
-      <div className="lk-l" ref={body}>
-        {!now ? (
-          <div className="sub" style={{ padding: "22px 4px", lineHeight: 1.6 }}>병을 비추고 잠깐 멈추면 이름, 대략 가격, 내 예상 평점이 차례로 나와요. 한 병을 읽으면 카메라는 꺼지고, 본 병은 여기에 점수순으로 쌓여요.</div>
         ) : (
           <>
-            <section className={"lk-now" + (reading ? " old" : "")} key={now.it.id}>
-              <div className="row" style={{ alignItems: "flex-start", gap: 14 }}>
-                <div className="g">
-                  <div className="tiny">방금 본 병</div>
-                  <div className="name l" style={{ marginTop: 4 }}>{now.it.name}</div>
-                  {now.it.nameKo && <div className="ko">{now.it.nameKo}</div>}
-                </div>
-                <div className="lk-big">{now.score >= 0 ? <><b className={now.mine != null ? "" : "est"}>{now.score}</b><span>{now.mine != null ? "내 점수" : "예상 평점"}</span></> : null}</div>
-              </div>
-              {scoreOf(now)}
-              <div className="row lk-i">
-                {now.it.thumb && <img src={now.it.thumb} alt="" />}
-                <div className="g">{facts(now)}
-                  {now.mine == null && now.it.why && <div className="sub" style={{ marginTop: 6 }}>{now.it.why}</div>}</div>
-              </div>
-              {acts(now)}
-              {now.it.readMs > 0 && <div className="tiny" style={{ marginTop: 10, color: "var(--faint)" }}>이름 {sec(now.it.readMs)}{now.it.rateMs ? `, 평점과 가격 ${sec(now.it.rateMs)}` : ""} 걸림</div>}
-            </section>
-            {rows.by.length > 1 && (
-              <section style={{ marginTop: 22 }}>
-                <div className="row"><h2 className="h2 g">본 병 {rows.by.length}종, 평점순</h2><button type="button" className="lnk" onClick={clear}>비우기</button></div>
-                {rows.by.map((x) => (
-                  <article key={x.it.id} className="li sm">
-                    <div className="li-h">
-                      <div className="rk" style={{ fontSize: 20, minWidth: 22 }}>{x.rank || ""}</div>
-                      <div className="li-m" onClick={() => setOpen(open === x.it.id ? null : x.it.id)}>
-                        <div className="name" role="button" tabIndex={0} aria-expanded={open === x.it.id}
-                          onKeyDown={(ev) => { if (ev.key === "Enter") setOpen(open === x.it.id ? null : x.it.id); }}>{x.it.name}</div>
-                        {facts(x)}
-                      </div>
-                      <div className="r">{x.score >= 0 ? <><div className={"num" + (x.mine != null ? "" : " est")}>{x.score}</div>{x.mine != null ? "내 점수" : "예상"}</> : x.it.wait ? <Spin s={18} /> : "-"}</div>
-                    </div>
-                    {open === x.it.id && <div>{x.score < 0 && !x.it.wait ? <div style={{ marginTop: 10 }}>{scoreOf(x)}</div> : null}
-                      {x.mine == null && x.it.why && <div className="sub" style={{ marginTop: 8 }}>{x.it.why}</div>}{acts(x)}</div>}
-                  </article>
-                ))}
-              </section>
-            )}
+            <div className="lk-bar">
+              <button type="button" className="ib" aria-label="닫기" onClick={onClose}><Icon n="x" /></button>
+              <h2 className="h2 g">비춰 보기</h2>
+              <span className="tiny" role="status">{hint || (cam === "off" ? "" : "카메라 꺼짐")}</span>
+            </div>
+            {cam === "off" && <div className="lk-off"><b>카메라를 쓸 수 없어요</b>브라우저 설정에서 이 앱의 카메라를 허용해 주세요. 사진을 골라도 똑같이 볼 수 있어요.</div>}
+            {now ? card() : <div className="sub lk-off">병을 비추고 잠깐 멈추면 이름, 대략 가격, 내 예상 평점이 사진 위에 나와요. 한 병을 읽으면 카메라는 꺼지고, 본 병은 여기에 점수순으로 쌓여요.</div>}
           </>
         )}
+        {!live && !reading && rows.by.length > 1 && (
+          <section className="lk-r" ref={seenList}>
+            <div className="row"><h2 className="h2 g">본 병 {rows.by.length}종, 평점순</h2><button type="button" className="lnk" onClick={clear}>비우기</button></div>
+            {rows.by.map((x) => (
+              <article key={x.it.id} className="li sm">
+                <div className="li-h">
+                  <div className="rk" style={{ fontSize: 20, minWidth: 22 }}>{x.rank || ""}</div>
+                  <div className="li-m" onClick={() => setOpen(open === x.it.id ? null : x.it.id)}>
+                    <div className="name" role="button" tabIndex={0} aria-expanded={open === x.it.id}
+                      onKeyDown={(ev) => { if (ev.key === "Enter") setOpen(open === x.it.id ? null : x.it.id); }}>{x.it.name}</div>
+                    {facts(x)}
+                  </div>
+                  <div className="r">{x.score >= 0 ? <><div className={"num" + (x.mine != null ? "" : " est")}>{x.score}</div>{x.mine != null ? "내 점수" : "예상"}</> : x.it.wait ? <Spin s={18} /> : "-"}</div>
+                </div>
+                {open === x.it.id && <div>{x.score < 0 && !x.it.wait ? <div style={{ marginTop: 10 }}>{scoreOf(x)}</div> : null}
+                  {x.mine == null && x.it.why && <div className="sub" style={{ marginTop: 8 }}>{x.it.why}</div>}{acts(x)}
+                  <button type="button" className="lnk" style={{ marginTop: 10 }} onClick={() => drop(x.it.id)}>목록에서 빼기</button></div>}
+              </article>
+            ))}
+          </section>
+        )}
       </div>
-      {cam === "rest" && <div className="lk-foot"><button type="button" className="btn p" onClick={again}><Icon n="camera" s={20} />{now ? "다음 병 비추기" : "병 비추기"}</button></div>}
+      <input ref={file} type="file" accept="image/*" hidden onChange={onFile} />
+      <div className="lk-foot">
+        {live ? (
+          <>
+            <span>{items.length > 0 && <button type="button" className="btn s q" onClick={toList}>본 병 {items.length}종</button>}</span>
+            <button type="button" className="lk-shot" aria-label="지금 찍기" disabled={reading || cam !== "on"} onClick={byHand} />
+            <span><button type="button" className="btn s" onClick={() => rest()}>멈추기</button></span>
+          </>
+        ) : cam === "off" ? <button type="button" className="btn p" disabled={reading} onClick={() => file.current.click()}><Icon n="image" s={20} />사진 고르기</button>
+          : <button type="button" className="btn p" onClick={again}><Icon n="camera" s={20} />{now ? "다음 병 비추기" : "병 비추기"}</button>}
+      </div>
     </div>
   );
 }
