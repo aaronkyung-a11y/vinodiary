@@ -6,6 +6,7 @@ import { C, Icon, Spin, Chip, KindDot, kindName, Search, Toggle, People, Note, D
 import { CellarCard, CellarList, Stock, criticsOf, photoOf } from "./cellar.jsx";
 import { useBackClose } from "./back.js";
 import { MyMonths } from "./top.jsx";
+import { Look, lookCount } from "./look.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
 
@@ -76,6 +77,7 @@ function App() {
   const [result, setResult] = useState(null);
   const [cellarMatch, setCellarMatch] = useState(null); // 분석한 술이 이미 셀러/위시에 있으면
   const [error, setError] = useState(null);
+  const [lookOpen, setLookOpen] = useState(false); // 비춰 보기(카메라)
   const [failedOne, setFailedOne] = useState(null); // 분석에 실패한 술 {name, kind} — 사진부터 다시 하지 않게
   const [recs, setRecs] = useState(null);
   const [recLoading, setRecLoading] = useState(false);
@@ -1971,6 +1973,14 @@ function App() {
     setMenuDone((prev) => ({ ...prev, [item.name]: status || "wishlist" }));
   }
 
+  // 비춰 보기에서 위시에 담기: 이름·예상 점수·가격(추정)만 먼저 저장하고 상세는 뒤에서 받아 채운다
+  function wishFromLook(it) {
+    queueSave({
+      id: Date.now() + Math.floor(Math.random() * 1000), date: kstNow(), name: it.name, nameKo: it.nameKo || "", kind: it.kind || "wine",
+      resembles: "", reason: it.why || "", predictedScore: it.pred ?? null, myScore: null, image: "", status: "wishlist",
+      axes: null, subtype: "", info: it.price ? { price: it.price, priceEst: true } : null, detail: null,
+    }, { needDetail: { name: it.name, kind: it.kind || "wine" }, mode: "menu", doneMsg: "위시리스트에 담음" });
+  }
   function saveResult(score, status) {
     const isMe = analyzeMain === "me" || analyzeMain === "나";
     // v1.33: analyze가 상세(profile/forYou/pairing/serving)까지 한 번에 반환 —
@@ -2903,7 +2913,12 @@ function App() {
                 <button key={k} aria-pressed={analyzeMode === k} onClick={() => { setAnalyzeMode(k); setError(null); }}>{label}</button>
               ))}
             </div>
-            <div className="lab">{analyzeMode === "single" ? "누구 취향으로 볼까요?" : "누구 취향으로 골라 드릴까요?"} <span style={{ color: "var(--faint)" }}>여러 명도 돼요</span></div>
+            <button type="button" className="panel in2 row lookgo" onClick={() => setLookOpen(true)}>
+              <span className="ic"><Icon n="camera" s={24} /></span>
+              <span className="g"><b>비춰 보기</b><span className="tiny">병을 비추면 이름, 가격, 내 예상 평점이 나와요{lookCount() ? `. 본 병 ${lookCount()}종` : ""}</span></span>
+              <Icon n="right" s={18} />
+            </button>
+            <div className="lab" style={{ marginTop: 20 }}>{analyzeMode === "single" ? "누구 취향으로 볼까요?" : "누구 취향으로 골라 드릴까요?"} <span style={{ color: "var(--faint)" }}>여러 명도 돼요</span></div>
             <People items={[["common", "다 같이"]].concat(people)}
               isOn={(k) => (analyzeMode === "single" ? analyzeForMulti : menuFor).includes(k)}
               onPick={analyzeMode === "single" ? toggleAnalyzeFor : toggleMenuFor}
@@ -4009,6 +4024,9 @@ function App() {
       )}
 
       {showCellarList && <CellarList entries={entries} critics={critics} pair={listPair} myLabel={myLabel} onPair={loadListPairing} onStock={adjustStock} onClose={() => setShowCellarList(false)} />}
+      {lookOpen && <Look entries={entries} onClose={() => setLookOpen(false)} onWish={wishFromLook}
+        onOpen={(e) => { setLookOpen(false); gotoCellarItem(e); }}
+        onDetail={(name, kind) => { setLookOpen(false); setAnalyzeMode("single"); setTab("add"); analyzeOne(name, kind); }} />}
       <AskHost />
 
       {/* ---------- 알림 ---------- */}

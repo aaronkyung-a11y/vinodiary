@@ -442,6 +442,42 @@ export const NORM_REP = [
   ["쇼비뇑", "소비뇑"], ["부르고난", "버건디"],
   ["쇼비뇽", "소비뇽"], ["부르고뉴", "버건디"],
 ];
+// ── 비춰 보기: 라벨에서 읽은 이름이 내 기록의 그 술인지 ──
+// 등급·산지처럼 흔한 낱말은 빼고 비교한다. 단, 술을 가르는 낱말(리제르바·블랑·숫자 등)은 양쪽이 똑같아야 같은 술.
+const LOOK_PLAIN = new Set(("de di da do du des del della delle dei la le les il lo l d et and the of a e y by brand fils pere freres co cie sas winery wines wine estate cellars vineyards " +
+  "champagne brut chateau ch domaine dom maison tenuta castello azienda agricola cantina cantine casa weingut bodega bodegas vineyard " +
+  "aoc aop doc docg igt igp do doca vdp appellation controlee ac nv toscana tuscany bolgheri italy italia france spain scotch whisky whiskey single malt year years old yo aged ml cl vol abv").split(" "));
+const LOOK_KEY = new Set(("riserva reserve reserva gran grande selezione grand premier cru villages blanc blancs noir noirs rose rouge white red extra nature zero dosage dose non sec demi " +
+  "vieilles vignes cuvee collection edition magnum late release p2 cask strength batch sherry bourbon port px oloroso peated classico superiore cl vin").split(" "));
+const LOOK_SAME = { "1er": "premier", gc: "grand", second: "2", "2nd": "2", nuova: "nuova" };
+function lookParts(name) {
+  const t = String(name == null ? "" : name).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/œ/g, "oe").replace(/['’`´]/g, " ");
+  const p = { year: "", key: new Set(), own: new Set() };
+  t.split(/[^a-z0-9\uac00-\ud7a3]+/).filter(Boolean).forEach((w0) => {
+    let w = LOOK_SAME[w0] || w0;
+    if (/^(19|20)\d\d$/.test(w)) { p.year = w; return; }
+    w = w.replace(/^(\d+)(eme|e|th|yo|y)$/, "$1");
+    if (LOOK_PLAIN.has(w)) return;
+    (LOOK_KEY.has(w) || /^\d+$/.test(w) ? p.key : p.own).add(w);
+  });
+  return p;
+}
+const lookPartsOf = memoE((e) => lookParts(e.name));
+const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+// 돌려주는 값: { e, exact } — exact는 빈티지까지 같음(둘 다 없으면 같은 것으로), false면 같은 와인의 다른 빈티지
+export function matchOwn(entries, name) {
+  const q = normNm(name), p = lookParts(name);
+  let same = null, other = null;
+  for (const e of entries) {
+    if (q && q === normNm(e.name)) { if (e.myScore != null) return { e, exact: true }; same = same || e; continue; }
+    const b = lookPartsOf(e);
+    if (!p.own.size || !sameSet(p.own, b.own) || !sameSet(p.key, b.key)) continue;
+    if (p.year === b.year) { if (!same || (same.myScore == null && e.myScore != null)) same = e; continue; }
+    if (!other || (other.myScore == null && e.myScore != null)) other = e;
+  }
+  return same ? { e: same, exact: true } : other ? { e: other, exact: false } : null;
+}
+export const yearOf = (name) => lookParts(name).year;
 export const cellarKeys = memoE((e) => [normNm(e.name), normNm(e.nameKo)].filter(Boolean));
 export const ownedKey = memoE((e) => ownedNorm(e.name));
 export function ownedNorm(s) { return String(s || "").toLowerCase().replace(/[\s·,'"\-()]/g, ""); }
@@ -784,7 +820,7 @@ const ANALYZE_FORMAT = "\n\n[답 형식] 반드시 아래 JSON 하나만 출력�
   '"cask":"위스키면 캐스크 타입","caskRegion":"위스키면 지역","price":"국내 시중가 추정(원화 범위, 예: 12~15만원)","servingTemp":"권장 서빙 온도","drinkWindow":"시음 적기(추정)"},' +
   '"profile":"향·맛·질감 3-4문장","forYou":"이 사람의 평가 기록에 비춰 어떨지 2-3문장. 어긋나면 솔직히","pairing":"어울리는 음식 2-3가지 한 줄","serving":"서빙 팁 한 줄",' +
   '"infoUncertain":true|false(info에 추정이 섞였으면 true),"confidence":"low"|"medium"|"high"}';
-const AI_ACTIONS = { analyze: 1, analyzeCandidates: 1, analyzeMenu: 1, recommend: 1, pairFood: 1, tasteProfile: 1, detail: 1, scoreForRaters: 1, estimatePrice: 1, pairingFor: 1 };
+const AI_ACTIONS = { analyze: 1, analyzeCandidates: 1, analyzeMenu: 1, recommend: 1, pairFood: 1, tasteProfile: 1, detail: 1, scoreForRaters: 1, estimatePrice: 1, pairingFor: 1, look: 1, lookRate: 1 };
 const BAD_ANSWER = /no json|parse failed|^(Error: )?empty$/i; // AI가 정해진 형식 대신 말로 답했을 때 서버가 주는 오류
 export async function api(payload) {
   const p = payload && payload.action === "analyze" && SERVER.rev < 20261222
